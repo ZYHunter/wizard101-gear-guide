@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Gear Checkpoint Votes | Wizard101 Gear Guide</title>
+  <link rel="icon" type="image/png" href="assets/W101_guide_logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="assets/school-nav.js" defer></script>
+</head>
+<body class="checkpoint-votes" data-school="storm">
+  <div class="school-bg" aria-hidden="true">
+    <div class="school-bg__layer"></div>
+    <div class="school-bg__layer"></div>
+  </div>
+  <header class="site-header">
+    <a class="site-title" href="index.html"><img class="site-title__logo" src="assets/W101_guide_logo.png" alt=""><span class="site-title__label">Wizard101 <span>Gear Guide</span></span></a>
+    <span class="site-credit" aria-label="Created by ZYHunters">u/ZYHunters</span>
+    <nav class="school-nav" aria-label="School pages">
+      <a href="fire.html">Fire</a>
+      <a href="ice.html">Ice</a>
+      <a href="storm.html">Storm</a>
+      <a href="balance.html">Balance</a>
+      <a href="death.html">Death</a>
+      <a href="myth.html">Myth</a>
+      <a href="life.html">Life</a>
+    </nav>
+  </header>
+  <main class="checkpoint-voting-page">
+    <div class="checkpoint-voting-page__content">
+      <a class="policy-page__back" href="index.html" data-voting-back>Back to guide</a>
+      <section class="checkpoint-picker checkpoint-voting-page__panel" aria-labelledby="voting-heading">
+        <h1 id="voting-heading">Gear checkpoints</h1>
+        <div class="checkpoint-info">
+          <button class="checkpoint-info__button" type="button" aria-label="About checkpoint voting" aria-describedby="voting-info">i</button>
+          <span class="checkpoint-info__tooltip" id="voting-info" role="tooltip">100 shows the set with the most upvotes. Ties and sets without votes are neutral.</span>
+        </div>
+        <p>Vote on whether each set is worth farming. Sign in to vote; you can change your vote at any time.</p>
+        <p class="checkpoint-voting-page__status" role="status" aria-live="polite" data-voting-status>Loading votes...</p>
+        <div class="checkpoint-voting-page__scroll">
+          <div class="checkpoint-voting-page__timeline" aria-label="Gear set votes" data-voting-timeline></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="assets/votes-config.js"></script>
+  <script src="assets/votes.js"></script>
+  <script src="assets/checkpoint-voting.js"></script>
+  <script src="assets/site-footer.js"></script>
+</body>
+</html>

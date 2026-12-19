@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Data and Deletion | Wizard101 Gear Guide</title>
+  <link rel="icon" type="image/png" href="assets/W101_guide_logo.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-school="home">
+  <header class="site-header home-header">
+    <a class="site-title" href="index.html"><img class="site-title__logo" src="assets/W101_guide_logo.png" alt=""><span class="site-title__label">Wizard101 <span>Gear Guide</span></span></a>
+    <span class="site-credit" aria-label="Created by ZYHunters">u/ZYHunters</span>
+  </header>
+  <main class="policy-page">
+    <a class="policy-page__back" href="index.html">Back to guide</a>
+    <h1>Data and Deletion</h1>
+    <p class="policy-page__updated">Last updated: December 18, 2026</p>
+
+    <section><h2>Information That May Be Retained</h2><p>Gear-voting sign-in uses Supabase. When a suggestion is created, the database stores the user's account identifier, school, checkpoint, slot, item name, and creation time. Checkpoint votes store the account identifier, set identifier, and vote direction.</p></section>
+    <section><h2>Removing a Suggestion</h2><p>When signed in, you can remove any gear suggestion you submitted through the thumbs-up voting control on the relevant gear card. The database table is configured so users can insert and delete only their own vote rows.</p></section>
+    <section><h2>Removing the Browser Session</h2><p>This site's authentication implementation stores a Supabase session in browser local storage. Clearing this website's stored data in your browser removes the local session. This does not delete votes already stored in the database or delete an account with Discord, Google, or Supabase.</p></section>
+    <section><h2>Account Deletion</h2><p>You may delete the signed-in account, gear suggestions, and checkpoint votes directly on this page. The deletion button requires confirmation and removes the account from Supabase Authentication along with all rows associated with that account.</p><div class="account-delete" data-account-delete><button type="button" class="account-delete__button" data-delete-account disabled>Delete my account</button><p class="account-delete__status" role="status" aria-live="polite">Sign in is required before account deletion.</p></div></section>
+  </main>
+  <script src="assets/votes-config.js"></script>
+  <script src="assets/votes.js"></script>
+  <script src="assets/account-deletion.js"></script>
+  <script src="assets/site-footer.js"></script>
+</body>
+</html>

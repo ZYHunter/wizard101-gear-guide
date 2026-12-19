@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Privacy Policy | Wizard101 Gear Guide</title>
+  <link rel="icon" type="image/png" href="assets/W101_guide_logo.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-school="home">
+  <header class="site-header home-header">
+    <a class="site-title" href="index.html"><img class="site-title__logo" src="assets/W101_guide_logo.png" alt=""><span class="site-title__label">Wizard101 <span>Gear Guide</span></span></a>
+    <span class="site-credit" aria-label="Created by ZYHunters">u/ZYHunters</span>
+  </header>
+  <main class="policy-page">
+    <a class="policy-page__back" href="index.html">Back to guide</a>
+    <h1>Privacy Policy</h1>
+    <p class="policy-page__updated">Last updated: December 18, 2026</p>
+
+    <section>
+      <h2>Overview</h2>
+      <p>This Wizard101 Gear Guide is a fan project. It does not use advertising or analytics code that this project controls. The main gear catalog works without an account.</p>
+    </section>
+
+    <section>
+      <h2>Voting and Sign-In</h2>
+      <p>Suggestion and checkpoint voting are powered by Supabase. Public aggregate counts may be requested without authentication. A sign-in is required to submit or change a vote or gear suggestion.</p>
+      <p>The voting implementation supports Discord sign-in, Google sign-in, and email sign-in links. Providers may process information such as an email address, provider account identifier, profile information, authentication events, and technical security data under their own privacy policies.</p>
+    </section>
+
+    <section>
+      <h2>Information Stored</h2>
+      <p>When a signed-in user suggests gear, the Supabase database stores the user's account identifier, selected school, level/checkpoint, equipment slot, item name, and suggestion creation time. For checkpoint votes it stores the account identifier, set identifier, and vote direction. Public scores contain only aggregate counts; they do not expose a voter's identity.</p>
+      <p>Supabase authentication stores a sign-in session for the site in the browser's local storage. Clearing this site's browser data removes the local session. This policy does not control how Supabase or a chosen sign-in provider retains or processes account data on their own systems.</p>
+    </section>
+
+    <section>
+      <h2>External Requests</h2>
+      <p>Links and integrated services may receive normal technical information such as an IP address, browser type, and requested URL. Their own practices apply.</p>
+    </section>
+
+    <section>
+      <h2>Bug Reports and Suggestions</h2>
+      <p>The feedback form creates an email draft for the user's email application. The site does not store or transmit the ticket itself; the user reviews and sends the draft, after which the report is delivered to and handled by the recipient email provider.</p>
+    </section>
+
+  </main>
+  <script src="assets/votes-config.js"></script>
+  <script src="assets/votes.js"></script>
+  <script src="assets/site-footer.js"></script>
+</body>
+</html>

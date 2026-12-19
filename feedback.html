@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Report a Bug or Suggestion | Wizard101 Gear Guide</title>
+  <link rel="icon" type="image/png" href="assets/W101_guide_logo.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-school="home">
+  <header class="site-header home-header">
+    <a class="site-title" href="index.html"><img class="site-title__logo" src="assets/W101_guide_logo.png" alt=""><span class="site-title__label">Wizard101 <span>Gear Guide</span></span></a>
+    <span class="site-credit" aria-label="Created by ZYHunters">u/ZYHunters</span>
+  </header>
+  <main class="policy-page">
+    <a class="policy-page__back" href="index.html" data-feedback-back>Back to guide</a>
+    <h1>Report a Bug or Suggest an Idea</h1>
+    <p class="policy-page__updated">Help improve the Wizard101 Gear Guide</p>
+    <p class="feedback-intro">Use this ticket form to report incorrect data, a broken control, or a feature idea. Submitting opens a prefilled draft in your email app so you can review it before sending.</p>
+
+    <form class="feedback-form" data-feedback-form>
+      <div class="feedback-form__row">
+        <label>
+          Ticket type
+          <select name="type" required>
+            <option value="Bug report">Bug report</option>
+            <option value="Suggestion">Suggestion</option>
+          </select>
+        </label>
+        <label>
+          Your email (optional)
+          <input name="replyEmail" type="email" autocomplete="email" placeholder="you@example.com">
+        </label>
+      </div>
+      <label>
+        Summary
+        <input name="subject" type="text" maxlength="100" required placeholder="Short description of the issue or idea">
+      </label>
+      <label>
+        Page or section
+        <input name="page" type="text" maxlength="200" placeholder="For example: Storm gear, level 30">
+      </label>
+      <label>
+        Details
+        <textarea name="details" required maxlength="5000" placeholder="For bugs, include what happened and what you expected. For suggestions, describe what you would like to see."></textarea>
+      </label>
+      <button class="feedback-form__submit" type="submit">Open email ticket</button>
+      <p class="feedback-form__help">The draft is addressed to <a href="mailto:zyhunterw101@gmail.com">zyhunterw101@gmail.com</a>. No report is stored by this website.</p>
+      <p class="feedback-form__status" data-feedback-status role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script src="assets/votes-config.js"></script>
+  <script src="assets/votes.js"></script>
+  <script src="assets/feedback.js"></script>
+  <script src="assets/site-footer.js"></script>
+</body>
+</html>

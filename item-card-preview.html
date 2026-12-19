@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#202020">
+  <title>Gear Item Card Preview</title>
+  <link rel="icon" type="image/png" href="assets/W101_guide_logo.png">
+  <style>
+    @font-face {
+      font-family: "Wizard Fancy";
+      src: url("extractedgamedata/WizardFancy.ttf") format("truetype");
+      font-style: normal;
+      font-weight: normal;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: dark;
+      font-family: Arial, Helvetica, sans-serif;
+      background: #202020;
+      color: #eee;
+      font-synthesis: none;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      display: grid;
+      min-width: 280px;
+      min-height: 100vh;
+      margin: 0;
+      place-items: center;
+      padding: 28px 16px;
+      background:
+        radial-gradient(ellipse at center, #303030 0, #242424 46%, #1c1c1c 100%);
+    }
+
+    .item-card {
+      position: relative;
+      display: flex;
+      width: min(330px, 100%);
+      aspect-ratio: 0.66;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+      padding: 30px 21px 24px;
+      border: 8px ridge #8b4e29;
+      background:
+        radial-gradient(ellipse at 50% 35%, #202021, #151516 75%);
+      box-shadow:
+        0 0 0 2px #c08043,
+        0 0 0 5px #4e291c,
+        0 16px 38px rgb(0 0 0 / 55%),
+        inset 0 0 0 2px #261a17;
+      text-align: center;
+    }
+
+    .item-card::before {
+      position: absolute;
+      inset: 5px;
+      border: 1px solid rgb(221 157 93 / 65%);
+      pointer-events: none;
+      content: "";
+    }
+
+    .item-card__name {
+      margin: 0 0 14px;
+      color: #31e5e8;
+      font-family: "Wizard Fancy", sans-serif;
+      font-size: clamp(20px, 6vw, 27px);
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: 0.045em;
+      text-shadow: 0 1px 0 #087c88, 0 0 7px rgb(32 225 235 / 25%);
+      text-transform: uppercase;
+    }
+
+    .item-card__stats {
+      display: flex;
+      width: 100%;
+      flex: 1;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-around;
+      margin: 0;
+      padding: 0;
+      color: #fff13f;
+      font-family: "Wizard Fancy", sans-serif;
+      font-size: clamp(15px, 4.3vw, 19px);
+      font-weight: 900;
+      line-height: 1.08;
+      letter-spacing: 0.025em;
+      list-style: none;
+      text-shadow: 0 1px 0 #927a13, 0 0 5px rgb(255 227 38 / 13%);
+      text-transform: uppercase;
+    }
+
+    .item-card__stats li {
+      max-width: 100%;
+    }
+
+    .item-card__school-symbol {
+      width: 1.2em;
+      height: 1.2em;
+      object-fit: contain;
+      vertical-align: middle;
+    }
+
+    @media (max-width: 360px) {
+      .item-card {
+        padding: 24px 16px 20px;
+      }
+
+      .item-card__stats {
+        font-size: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <article class="item-card" aria-label="Example Wizard101 gear item card">
+      <h1 class="item-card__name">Placeholder Item</h1>
+      <ul class="item-card__stats" aria-label="Item stats and requirements">
+        <li>+201 Max Health</li>
+        <li>+2% Accuracy</li>
+        <li>+6% Damage</li>
+        <li>+7% Storm Damage</li>
+        <li>+99 Critical Rating</li>
+        <li>+23% Storm Damage</li>
+        <li><img class="item-card__school-symbol" src="symbol-review/images/GUI/Icons/Icon_SM_Storm.png" alt="Storm"> School Only</li>
+        <li>Level 60+ Only</li>
+        <li>No Trade</li>
+        <li>No Auction</li>
+      </ul>
+    </article>
+  </main>
+  <script src="assets/votes-config.js"></script>
+  <script src="assets/votes.js"></script>
+  <script src="assets/site-footer.js"></script>
+</body>
+</html>

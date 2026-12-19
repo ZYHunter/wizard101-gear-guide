@@ -1,0 +1,11 @@
+level,title_prefix,fire_base_health,ice_base_health,storm_base_health,myth_base_health,life_base_health,death_base_health,balance_base_health,base_power_pip_chance_percent
+0,Novice,,,,,,,,
+30,Magus,1057,1399,893,1092,1359,1233,1292,25
+60,Legendary,1738,2329,1363,1720,2280,2044,2123,40
+100,Exalted,2720,3569,2133,2597,3167,3124,3203,40
+130,Visionary,3245,4499,2673,3255,3988,3934,3955,40
+150,Paragon,3843,5119,3033,3753,4980,4474,4593,40
+160,Prime,4063,5429,3213,3973,5280,4744,4873,40
+170,Supreme,4303,5699,3413,4183,5580,4994,5133,40
+180,Eternal,4557,5982,3625,4404,5697,5257,5407,40
+190,Unlimited,4807,6262,3835,4624,5815,5522,5682,40
