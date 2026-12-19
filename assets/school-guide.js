@@ -406,6 +406,7 @@
     ]);
     let wizSpellSitemapPromise;
     let gearCatalogLoadPromise;
+    let socketCatalogLoadPromise;
     const petPickerTemplate = document.querySelector("#pet-picker-template");
     const petPickers = [];
     const assumedPetStats = { damage: 33, resist: 0, pierce: 0 };
@@ -997,6 +998,35 @@
       return !school || ["all", "universal", activeSchool].includes(school);
     };
 
+    const loadSocketCatalog = () => {
+      if (!socketCatalogLoadPromise) {
+        socketCatalogLoadPromise = (async () => {
+          const response = await fetch("assets/jewel-catalog.json");
+          if (!response.ok) {
+            throw new Error(`Local jewel catalog returned HTTP ${response.status}`);
+          }
+          const catalog = await response.json();
+          if (!catalog || !Array.isArray(catalog.jewels) || !Array.isArray(catalog.pins)) {
+            throw new Error("Local jewel catalog did not contain jewel and pin arrays");
+          }
+          return catalog;
+        })();
+        socketCatalogLoadPromise.catch(() => {
+          socketCatalogLoadPromise = null;
+        });
+      }
+      return socketCatalogLoadPromise;
+    };
+
+    const loadLocalGemCandidates = async (socketType) => {
+      const adjective = gemSocketFilters[socketType];
+      if (!["TearJewel", "CircleJewel", "SquareJewel", "TriangleJewel"].includes(adjective)) {
+        throw new Error(`No local jewel data is available for ${socketLabels[socketType] || socketType} sockets`);
+      }
+      const catalog = await loadSocketCatalog();
+      return catalog.jewels.filter((item) => item.adjectives?.includes(adjective));
+    };
+
     const getGemTotal = (checkpoint, statName) => {
       const equippedGemTotal = (gemSlotsByCheckpoint[getGemSlotsKey(checkpoint)] || []).reduce((total, slot) => {
         const gemValue = slot.effects.reduce((subtotal, effect) =>
@@ -1028,22 +1058,8 @@
       }
 
       const request = (async () => {
-        const endpoint = new URL("https://wizard404.com/api/search");
-        endpoint.searchParams.set("view", "items");
-        endpoint.searchParams.set("type", "gear");
-        endpoint.searchParams.set("sub_type", "jewel");
-        endpoint.searchParams.set("adjective", gemSocketFilters[socketType]);
-        endpoint.searchParams.set("q", "health");
-        endpoint.searchParams.set("per_page", "480");
-        const response = await fetch(endpoint, { headers: { Accept: "application/json" }, credentials: "omit" });
-        if (!response.ok) {
-          throw new Error(`Wizard404 returned HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        if (!Array.isArray(payload.data?.items)) {
-          throw new Error("Wizard404 returned an unexpected health-jewel response");
-        }
-        const eligible = payload.data.items.flatMap((item) => {
+        const candidates = await loadLocalGemCandidates(socketType);
+        const eligible = candidates.flatMap((item) => {
           const level = Number(item.level);
           if (item.level == null || item.level === "" || !Number.isFinite(level)
             || level > Number(checkpointLevel) || /^test\b/i.test(item.displayName || "")
@@ -1124,22 +1140,8 @@
       }
 
       const request = (async () => {
-        const endpoint = new URL("https://wizard404.com/api/search");
-        endpoint.searchParams.set("view", "items");
-        endpoint.searchParams.set("type", "gear");
-        endpoint.searchParams.set("sub_type", "jewel");
-        endpoint.searchParams.set("adjective", "TriangleJewel");
-        endpoint.searchParams.set("q", "pip opal");
-        endpoint.searchParams.set("per_page", "480");
-        const response = await fetch(endpoint, { headers: { Accept: "application/json" }, credentials: "omit" });
-        if (!response.ok) {
-          throw new Error(`Wizard404 returned HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        if (!Array.isArray(payload.data?.items)) {
-          throw new Error("Wizard404 returned an unexpected Power Pip jewel response");
-        }
-        const eligible = payload.data.items.flatMap((item) => {
+        const candidates = await loadLocalGemCandidates("SOCKETTYPE_TRIANGLE");
+        const eligible = candidates.flatMap((item) => {
           const level = Number(item.level);
           if (!Number.isFinite(level) || level > Number(checkpointLevel) || /^test\b/i.test(item.displayName || "")) {
             return [];
@@ -1171,22 +1173,8 @@
       }
 
       const request = (async () => {
-        const endpoint = new URL("https://wizard404.com/api/search");
-        endpoint.searchParams.set("view", "items");
-        endpoint.searchParams.set("type", "gear");
-        endpoint.searchParams.set("sub_type", "jewel");
-        endpoint.searchParams.set("adjective", "TriangleJewel");
-        endpoint.searchParams.set("q", "accurate");
-        endpoint.searchParams.set("per_page", "480");
-        const response = await fetch(endpoint, { headers: { Accept: "application/json" }, credentials: "omit" });
-        if (!response.ok) {
-          throw new Error(`Wizard404 returned HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        if (!Array.isArray(payload.data?.items)) {
-          throw new Error("Wizard404 returned an unexpected Accuracy jewel response");
-        }
-        const eligible = payload.data.items.flatMap((item) => {
+        const candidates = await loadLocalGemCandidates("SOCKETTYPE_TRIANGLE");
+        const eligible = candidates.flatMap((item) => {
           const level = Number(item.level);
           if (!Number.isFinite(level) || level > Number(checkpointLevel)
             || /^test\b/i.test(item.displayName || "")) {
@@ -1634,45 +1622,16 @@
 
     const loadPinCandidates = (socketType) => {
       if (!pinSearchCache.has(socketType)) {
+        const adjective = pinSocketAdjectives[socketType];
+        if (!adjective) {
+          throw new Error(`No local pin data is available for ${socketType}`);
+        }
         const request = (async () => {
-          const endpoint = new URL("https://wizard404.com/api/search");
-          endpoint.searchParams.set("view", "items");
-          endpoint.searchParams.set("type", "gear");
-          endpoint.searchParams.set("sub_type", "jewel");
-          endpoint.searchParams.set("adjective", pinSocketAdjectives[socketType]);
-          endpoint.searchParams.set("q", "pin");
-          endpoint.searchParams.set("per_page", "480");
-          const response = await fetch(endpoint, { headers: { Accept: "application/json" }, credentials: "omit" });
-          if (!response.ok) {
-            throw new Error(`Wizard404 returned HTTP ${response.status}`);
-          }
-          const payload = await response.json();
-          if (!Array.isArray(payload.data?.items) || !payload.data?.pagination) {
-            throw new Error("Wizard404 returned an unexpected pin search response");
-          }
-          const pageCount = Number(payload.data.pagination.total_pages);
-          if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 20) {
-            throw new Error("Wizard404 returned an invalid pin result page count");
-          }
-          const pages = await Promise.all(Array.from({ length: pageCount - 1 }, async (_, index) => {
-            const pageEndpoint = new URL(endpoint);
-            pageEndpoint.searchParams.set("page", String(index + 2));
-            const pageResponse = await fetch(pageEndpoint, {
-              headers: { Accept: "application/json" },
-              credentials: "omit"
-            });
-            if (!pageResponse.ok) {
-              throw new Error(`Wizard404 returned HTTP ${pageResponse.status} for pin results`);
-            }
-            const pagePayload = await pageResponse.json();
-            if (!Array.isArray(pagePayload.data?.items)) {
-              throw new Error("Wizard404 returned an invalid pin results page");
-            }
-            return pagePayload.data.items;
-          }));
-          return [...payload.data.items, ...pages.flat()].filter((item) =>
+          const catalog = await loadSocketCatalog();
+          return catalog.pins.filter((item) =>
             typeof item.displayName === "string"
             && typeof item.templateIdString === "string"
+            && item.adjectives?.includes(adjective)
             && getPinEffects(item).length > 0
           );
         })();
@@ -1873,56 +1832,66 @@
     const searchWizard404Gems = async (panel, row, slot, query, requestId) => {
       const status = row.querySelector(".gem-search-status");
       const results = row.querySelector(".gem-search-results");
-      const endpoint = new URL("https://wizard404.com/api/search");
-      endpoint.searchParams.set("view", "items");
-      endpoint.searchParams.set("type", "gear");
-      endpoint.searchParams.set("sub_type", "jewel");
-      endpoint.searchParams.set("adjective", gemSocketFilters[slot.socketType]);
       const search = parseGemSearchQuery(query);
-      if (search.stat !== "accuracy" && search.apiQuery) {
-        endpoint.searchParams.set("q", search.apiQuery);
-      }
-      endpoint.searchParams.set("per_page", "480");
 
       try {
-        const response = await fetch(endpoint, {
-          headers: { Accept: "application/json" },
-          credentials: "omit"
-        });
-        if (!response.ok) {
-          throw new Error(`Wizard404 returned HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        if (!Array.isArray(payload.data?.items) || !payload.data?.pagination) {
-          throw new Error("Wizard404 returned an unexpected gem search response");
-        }
-        if (slot.searchRequestId !== requestId) {
-          return;
-        }
-
-        let items = payload.data.items;
-        if (!search.apiQuery || search.stat === "accuracy") {
-          const pageCount = Number(payload.data.pagination.total_pages);
-          if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 20) {
-            throw new Error("Wizard404 returned an invalid gem result page count");
+        let items;
+        let total;
+        let allResultsLoaded;
+        if (["SOCKETTYPE_TEAR", "SOCKETTYPE_CIRCLE", "SOCKETTYPE_SQUARE", "SOCKETTYPE_TRIANGLE"].includes(slot.socketType)) {
+          items = await loadLocalGemCandidates(slot.socketType);
+          total = items.length;
+          allResultsLoaded = true;
+        } else {
+          const endpoint = new URL("https://wizard404.com/api/search");
+          endpoint.searchParams.set("view", "items");
+          endpoint.searchParams.set("type", "gear");
+          endpoint.searchParams.set("sub_type", "jewel");
+          endpoint.searchParams.set("adjective", gemSocketFilters[slot.socketType]);
+          if (search.stat !== "accuracy" && search.apiQuery) {
+            endpoint.searchParams.set("q", search.apiQuery);
           }
-          const additionalPages = await Promise.all(Array.from({ length: pageCount - 1 }, async (_, index) => {
-            const pageEndpoint = new URL(endpoint);
-            pageEndpoint.searchParams.set("page", String(index + 2));
-            const pageResponse = await fetch(pageEndpoint, {
-              headers: { Accept: "application/json" },
-              credentials: "omit"
-            });
-            if (!pageResponse.ok) {
-              throw new Error(`Wizard404 returned HTTP ${pageResponse.status} for gem results`);
+          endpoint.searchParams.set("per_page", "480");
+          const response = await fetchSiteData(endpoint, {
+            headers: { Accept: "application/json" },
+            credentials: "omit"
+          });
+          if (!response.ok) {
+            throw new Error(`Wizard404 returned HTTP ${response.status}`);
+          }
+          const payload = await response.json();
+          if (!Array.isArray(payload.data?.items) || !payload.data?.pagination) {
+            throw new Error("Wizard404 returned an unexpected gem search response");
+          }
+          items = payload.data.items;
+          if (!search.apiQuery || search.stat === "accuracy") {
+            const pageCount = Number(payload.data.pagination.total_pages);
+            if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 20) {
+              throw new Error("Wizard404 returned an invalid gem result page count");
             }
-            const pagePayload = await pageResponse.json();
-            if (!Array.isArray(pagePayload.data?.items)) {
-              throw new Error("Wizard404 returned an invalid gem results page");
-            }
-            return pagePayload.data.items;
-          }));
-          items = [...items, ...additionalPages.flat()];
+            const additionalPages = await Promise.all(Array.from({ length: pageCount - 1 }, async (_, index) => {
+              const pageEndpoint = new URL(endpoint);
+              pageEndpoint.searchParams.set("page", String(index + 2));
+              const pageResponse = await fetchSiteData(pageEndpoint, {
+                headers: { Accept: "application/json" },
+                credentials: "omit"
+              });
+              if (!pageResponse.ok) {
+                throw new Error(`Wizard404 returned HTTP ${pageResponse.status} for gem results`);
+              }
+              const pagePayload = await pageResponse.json();
+              if (!Array.isArray(pagePayload.data?.items)) {
+                throw new Error("Wizard404 returned an invalid gem results page");
+              }
+              return pagePayload.data.items;
+            }));
+            items = [...items, ...additionalPages.flat()];
+          }
+          total = Number(payload.data.pagination.total);
+          if (!Number.isFinite(total)) {
+            throw new Error("Wizard404 returned an invalid gem match count");
+          }
+          allResultsLoaded = !search.apiQuery || search.stat === "accuracy";
         }
         if (slot.searchRequestId !== requestId) {
           return;
@@ -1937,10 +1906,6 @@
           && gemMatchesSocketRestrictions(item, slot.socketType, row.closest(".gear-checkpoint").dataset.checkpoint)
           && gemMatchesSearch(item, getGemEffects(item), search)
         );
-        const total = Number(payload.data.pagination.total);
-        if (!Number.isFinite(total)) {
-          throw new Error("Wizard404 returned an invalid gem match count");
-        }
         results.replaceChildren();
         if (!slot.searchResults.length) {
           results.hidden = true;
@@ -1989,7 +1954,6 @@
         results.hidden = false;
         row.querySelector(".gem-socket-row__search").setAttribute("aria-expanded", "true");
         const shown = slot.searchResults.length;
-        const allResultsLoaded = !search.apiQuery || search.stat === "accuracy";
         status.textContent = !allResultsLoaded && total > shown
           ? `Showing ${shown} matches. Add more search terms to narrow results.`
           : `${shown} matching gem${shown === 1 ? "" : "s"}.`;
@@ -2237,10 +2201,25 @@
       document.head.append(script);
     });
 
+    const getGearCatalogEntryKey = (item) =>
+      `${String(item[0] || "").toLowerCase()}|${item[1]}|${String(item[2] || "").toLowerCase()}|${item[3]}`;
+
+    const hasSameGearCatalogData = (left, right) => {
+      const leftStats = left[4] || {};
+      const rightStats = right[4] || {};
+      return left[6] === right[6]
+        && JSON.stringify(left[5] || []) === JSON.stringify(right[5] || [])
+        && Object.keys(leftStats).length === Object.keys(rightStats).length
+        && Object.entries(leftStats).every(([key, value]) => rightStats[key] === value);
+    };
+
     const loadGearCatalog = () => {
       const fireCatalogLoaded = activeSchool !== "fire" || window.fireGearCatalogLoaded;
       const iceCatalogLoaded = activeSchool !== "ice" || window.iceGearCatalogLoaded;
-      if (Array.isArray(window.gearCatalogData) && fireCatalogLoaded && iceCatalogLoaded) {
+      if (Array.isArray(window.gearCatalogData)
+        && fireCatalogLoaded
+        && iceCatalogLoaded
+        && window.fullGearCatalogLoaded) {
         return Promise.resolve(window.gearCatalogData);
       }
       if (!gearCatalogLoadPromise) {
@@ -2274,12 +2253,59 @@
             window.gearCatalogData.push(...window.iceGearCatalogData);
             window.iceGearCatalogLoaded = true;
           }
+          if (!window.fullGearCatalogLoaded) {
+            const response = await fetch("assets/full-gear-catalog.json");
+            if (!response.ok) {
+              throw new Error(`Full gear catalog returned HTTP ${response.status}`);
+            }
+            const fullCatalog = await response.json();
+            if (!Array.isArray(fullCatalog)) {
+              throw new Error("Full gear catalog did not contain an array");
+            }
+            const existingByKey = new Map();
+            const getGearCatalogVariantKey = (item) =>
+              `${getGearCatalogEntryKey(item)}|${String(item[7]?.variantLabel || "").toLowerCase()}`;
+            window.gearCatalogData.forEach((item) => {
+              const key = getGearCatalogEntryKey(item);
+              if (!existingByKey.has(key)) {
+                existingByKey.set(key, []);
+              }
+              existingByKey.get(key).push(item);
+            });
+            const importedKeys = new Set(window.gearCatalogData.map(getGearCatalogVariantKey));
+            fullCatalog.forEach((item) => {
+              if (!Array.isArray(item) || typeof item[0] !== "string" || item.length < 7) {
+                throw new Error("Full gear catalog contains an invalid entry");
+              }
+              const key = getGearCatalogEntryKey(item);
+              const existingRecords = existingByKey.get(key) || [];
+              const matchingRecord = existingRecords.find((existing) => hasSameGearCatalogData(existing, item));
+              if (matchingRecord) {
+                const incomingMetadata = item[7] || {};
+                const existingMetadata = matchingRecord[7] || {};
+                if (Object.keys(incomingMetadata).length) {
+                  matchingRecord[7] = { ...incomingMetadata, ...existingMetadata };
+                  if (incomingMetadata.crownItem || existingMetadata.crownItem) {
+                    matchingRecord[7].crownItem = true;
+                  }
+                  importedKeys.add(getGearCatalogVariantKey(matchingRecord));
+                }
+                return;
+              }
+              const importKey = getGearCatalogVariantKey(item);
+              if (!importedKeys.has(importKey) && (!existingRecords.length || item[7]?.variantLabel)) {
+                window.gearCatalogData.push(item);
+                existingRecords.push(item);
+                existingByKey.set(key, existingRecords);
+                importedKeys.add(importKey);
+              }
+            });
+            window.fullGearCatalogLoaded = true;
+          }
           if (Array.isArray(window.schoolRecommendedGearCatalogData)) {
-            const catalogKeys = new Set(window.gearCatalogData.map((item) =>
-              `${item[0].toLowerCase()}|${item[1]}|${String(item[2] || "").toLowerCase()}|${item[3]}`
-            ));
+            const catalogKeys = new Set(window.gearCatalogData.map(getGearCatalogEntryKey));
             window.schoolRecommendedGearCatalogData.forEach((item) => {
-              const key = `${item[0].toLowerCase()}|${item[1]}|${String(item[2] || "").toLowerCase()}|${item[3]}`;
+              const key = getGearCatalogEntryKey(item);
               if (!catalogKeys.has(key)) {
                 window.gearCatalogData.push(item);
                 catalogKeys.add(key);
@@ -2573,8 +2599,11 @@
         status.textContent = "No matching equipment found.";
         return;
       }
-      status.textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}:`;
-      matches.forEach((record, index) => {
+      const displayedMatches = matches.slice(0, 100);
+      status.textContent = matches.length > displayedMatches.length
+        ? `Showing ${displayedMatches.length} of ${matches.length} matches; refine your search.`
+        : `${matches.length} match${matches.length === 1 ? "" : "es"}:`;
+      displayedMatches.forEach((record, index) => {
         const option = document.createElement("li");
         const button = document.createElement("button");
         button.className = "gear-item-search__result";
@@ -2583,14 +2612,18 @@
         const name = document.createElement("strong");
         name.textContent = record[0];
         const detail = document.createElement("small");
-        detail.textContent = [record[2], record[3] > 0 ? `Level ${record[3]}+` : ""]
+        detail.textContent = [
+          record[2],
+          record[3] > 0 ? `Level ${record[3]}+` : "",
+          record[7]?.variantLabel || ""
+        ]
           .filter(Boolean)
           .join(" · ");
         button.append(name, detail);
         option.append(button);
         results.append(option);
       });
-      panel._gearMatches = matches;
+      panel._gearMatches = displayedMatches;
       panel.dataset.query = query;
     };
 
@@ -2631,7 +2664,8 @@
         return Number(rightExact) - Number(leftExact)
           || Number(rightStarts) - Number(leftStarts)
           || leftSortLevel - rightSortLevel
-          || left[0].localeCompare(right[0]);
+          || left[0].localeCompare(right[0])
+          || String(left[7]?.variantLabel || "").localeCompare(String(right[7]?.variantLabel || ""));
       };
       const localMatches = window.gearCatalogData
         .filter((item) => {
@@ -2699,8 +2733,34 @@
           .filter(Boolean)
           .filter((record) => catalogMatchesSchool(record));
         const uniqueMatches = new Map();
-        [...localMatches, ...onlineMatches].forEach((record) => {
-          const key = `${record[0]}|${record[1]}|${record[2]}|${record[3]}`.toLowerCase();
+        const localMatchesByKey = new Map();
+        localMatches.forEach((record) => {
+          const baseKey = getGearCatalogEntryKey(record);
+          if (!localMatchesByKey.has(baseKey)) {
+            localMatchesByKey.set(baseKey, []);
+          }
+          localMatchesByKey.get(baseKey).push(record);
+          const key = `${baseKey}|${String(record[7]?.variantLabel || "").toLowerCase()}`;
+          uniqueMatches.set(key, record);
+        });
+        onlineMatches.forEach((record) => {
+          const baseKey = getGearCatalogEntryKey(record);
+          const localCandidates = localMatchesByKey.get(baseKey);
+          if (localCandidates) {
+            const matchingRecord = localCandidates.find((candidate) =>
+              hasSameGearCatalogData(candidate, record)
+            ) || localCandidates[0];
+            const onlineMetadata = record[7] || {};
+            const localMetadata = matchingRecord[7] || {};
+            matchingRecord[7] = {
+              ...onlineMetadata,
+              ...localMetadata,
+              crownItem: Boolean(localMetadata.crownItem || onlineMetadata.crownItem),
+              variantLabel: localMetadata.variantLabel || onlineMetadata.variantLabel
+            };
+            return;
+          }
+          const key = `${baseKey}|${String(record[7]?.variantLabel || "").toLowerCase()}`;
           const existing = uniqueMatches.get(key);
           if (!existing) {
             uniqueMatches.set(key, record);
@@ -2719,7 +2779,10 @@
       } catch (error) {
         if (gearSearchRequestByCard.get(card) === requestId && card.contains(panel)) {
           renderGearSearchMatches(card, localMatches, query);
-          status.textContent = `Online search failed: ${error.message}. Showing local matches.`;
+          const localMatchSummary = localMatches.length > 100
+            ? `Showing the first 100 of ${localMatches.length} local matches; refine your search.`
+            : `Showing ${localMatches.length} local match${localMatches.length === 1 ? "" : "es"}.`;
+          status.textContent = `Online search failed: ${error.message}. ${localMatchSummary}`;
         }
         console.error("Unable to search Wizard404 gear", error);
       }
@@ -3045,6 +3108,11 @@
         level.textContent = `Level ${levelValue}+`;
         details.append(level);
       }
+      if (item.variantLabel) {
+        const variant = document.createElement("li");
+        variant.textContent = `Variant: ${item.variantLabel}`;
+        details.append(variant);
+      }
       if (item.noAuction || item[6]) {
         const restriction = document.createElement("li");
         const flag = document.createElement("img");
@@ -3311,11 +3379,23 @@
       .trim()
       .toLocaleLowerCase();
 
+    const WIZSPELLS_PROXY_URL = "https://wizard101-data-proxy.zytuber2273.workers.dev";
+
+    const fetchSiteData = (input, options = {}) => {
+      const sourceUrl = input instanceof URL ? new URL(input.href) : new URL(input, window.location.href);
+      if (sourceUrl.origin !== "https://www.wizspells.com") {
+        return fetch(input, options);
+      }
+      const proxyUrl = new URL(WIZSPELLS_PROXY_URL);
+      proxyUrl.searchParams.set("url", sourceUrl.href);
+      return fetch(proxyUrl, options);
+    };
+
     const fetchWithTimeout = async (input, options = {}) => {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 20000);
       try {
-        return await fetch(input, { ...options, signal: controller.signal });
+        return await fetchSiteData(input, { ...options, signal: controller.signal });
       } finally {
         window.clearTimeout(timeoutId);
       }
@@ -3810,7 +3890,15 @@
       updatePetTotals();
       refreshDropReport(checkpoint);
       input.focus();
-      await Promise.allSettled([loadGearCatalog(), loadCheckpointVotes(checkpoint)]);
+      const [catalogResult] = await Promise.allSettled([loadGearCatalog(), loadCheckpointVotes(checkpoint)]);
+      if (catalogResult.status === "rejected") {
+        const status = card.querySelector(".gear-alt .gear-item-search__status");
+        if (status) {
+          status.textContent = "Could not load the gear database.";
+        }
+        console.error(catalogResult.reason);
+        return;
+      }
       card.querySelector(".gear-alt")?._renderAlternatives();
     };
 
