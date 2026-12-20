@@ -392,10 +392,9 @@
     const robeBaselineByCard = new WeakMap();
     const originalEmptyLabelByCard = new WeakMap();
     const searchPreviousGearByCard = new WeakMap();
-    const gearWikiUrlCache = new Map();
-    const gearSearchRecordCache = new Map();
     const gearMetadataCache = new Map();
     const recipeMetadataCache = new Map();
+    let gearSpellCatalogPromise = null;
     const powerPipGemCache = new Map();
     const accuracyGemCache = new Map();
     const healthGemCache = new Map();
@@ -2127,7 +2126,14 @@
       if (item?.wikiUrl) {
         const link = document.createElement("a");
         link.className = "gear-slot-link";
-        link.href = item.wikiUrl;
+        const wikiUrl = new URL(item.wikiUrl, window.location.href);
+        if (wikiUrl.origin === "https://wizard404.com"
+          && wikiUrl.pathname.replace(/\/$/, "") === "/gear"
+          && wikiUrl.searchParams.has("search")) {
+          wikiUrl.searchParams.delete("search");
+          wikiUrl.searchParams.set("q", item.name);
+        }
+        link.href = wikiUrl.href;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.setAttribute("aria-label", `View ${item.name} on Wizard404 (opens in a new tab)`);
@@ -3019,16 +3025,25 @@
           spells.append(status);
         }
         panel.append(spells);
-      } else if (item.spellCount) {
+      } else if (item.spellCount || item.spellLookupError) {
         const spells = document.createElement("section");
         spells.className = "item-stat-card__spells";
         const heading = document.createElement("h4");
         heading.textContent = "Spells";
-        const note = document.createElement("p");
-        note.textContent = item.spellCountSource
-          ? `${item.spellCount} shown on ${item.spellCountSource}; names not available.`
-          : `${item.spellCount} shown in source image; names not available.`;
-        spells.append(heading, note);
+        spells.append(heading);
+        if (item.spellCount) {
+          const note = document.createElement("p");
+          note.textContent = item.spellCountSource
+            ? `${item.spellCount} shown on ${item.spellCountSource}; names not available.`
+            : `${item.spellCount} shown in source image; names not available.`;
+          spells.append(note);
+        }
+        if (item.spellLookupError) {
+          const status = document.createElement("p");
+          status.className = "item-stat-card__spell-status";
+          status.textContent = `Spell card lookup failed: ${item.spellLookupError}`;
+          spells.append(status);
+        }
         panel.append(spells);
       }
 
@@ -3253,131 +3268,174 @@
       ...record[7]
     });
 
-    const mergeGearSearchRecord = (item, record) => {
-      if (!record) {
-        return;
-      }
-      const levelValue = record.level
-        ?? record.levelRequirement
-        ?? record.level_requirement
-        ?? record.minLevel
-        ?? record.min_level
-        ?? record.requiredLevel;
-      const level = Number(levelValue);
-      if (Number.isFinite(level) && (level > 0 || !Number(item.level))) {
-        item.level = level;
-      }
-      const stats = record.stats || record.gear_search_stats;
-      if (stats && typeof stats === "object" && !Array.isArray(stats)) {
-        const normalizedStats = Object.fromEntries(Object.entries(stats)
-          .map(([name, value]) => [String(name).replace(/^Canonical/, ""), Number(value)])
-          .filter(([, value]) => Number.isFinite(value)));
-        item.stats = { ...normalizedStats, ...(item.stats || {}) };
-      }
-      const schoolValue = record.school || record.schoolName || record.school_name;
-      const schoolName = typeof schoolValue === "string"
-        ? schoolValue
-        : schoolValue?.name || schoolValue?.displayName || schoolValue?.display_name;
-      const knownSchool = ["All", "Balance", "Death", "Fire", "Ice", "Life", "Myth", "Storm", "Shadow"]
-        .find((school) => school.toLowerCase() === String(schoolName || "").toLowerCase());
-      if (knownSchool) {
-        item.school = knownSchool;
-      }
-      const name = record.displayName || record.display_name;
-      if (name) {
-        item.name = String(name);
-      }
-      const sockets = record.sockets || record.socketTypes || record.socket_types;
-      if ((!Array.isArray(item.sockets) || !item.sockets.length)
-        && Array.isArray(sockets)
-        && sockets.every((socket) => typeof socket === "string")) {
-        item.sockets = sockets;
-      }
-      const noAuction = record.noAuction ?? record.no_auction;
-      if (typeof noAuction === "boolean") {
-        item.noAuction = Boolean(item.noAuction || noAuction);
-      }
-      if (isCrownGearRecord(record)) {
-        item.crownItem = true;
-      }
-      item.searchRecord = record;
-    };
-
     const getGearSearchUrl = (item) => {
       const url = new URL("https://wizard404.com/gear");
-      url.searchParams.set("search", item.name);
+      url.searchParams.set("q", item.name);
       return url.href;
     };
 
-    const findGearWikiUrl = async (item, slot) => {
-      if (item.wikiUrl && /^https:\/\/wizard404\.com\/gear\/\d+\/?$/i.test(item.wikiUrl)) {
-        return item.wikiUrl;
-      }
-      const cacheKey = [item.name, slot, item.level || "", item.school || ""].join("|").toLocaleLowerCase();
-      if (gearSearchRecordCache.has(cacheKey)) {
-        mergeGearSearchRecord(item, gearSearchRecordCache.get(cacheKey));
-      }
-      if (gearWikiUrlCache.has(cacheKey)) {
-        return gearWikiUrlCache.get(cacheKey);
-      }
+    const DROP_CATALOG_URL = "https://dropdata.zytuber2273.workers.dev";
+    const catalogItemCache = new Map();
+    const catalogSourceCache = new Map();
 
-      const request = (async () => {
-        const endpoint = new URL("https://wizard404.com/api/search");
-        endpoint.searchParams.set("view", "items");
-        endpoint.searchParams.set("type", "gear");
-        endpoint.searchParams.set("q", item.name);
-        endpoint.searchParams.set("per_page", "480");
-        const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" }, credentials: "omit" });
+    const resolveCatalogItem = (item, slot) => {
+      const key = [item.name, slot, item.school || "", item.level || ""].join("|").toLocaleLowerCase();
+      if (catalogItemCache.has(key)) {
+        return catalogItemCache.get(key);
+      }
+      const url = new URL("/resolve", DROP_CATALOG_URL);
+      url.searchParams.set("name", item.name);
+      url.searchParams.set("slot", slot);
+      if (item.school) url.searchParams.set("school", item.school);
+      if (Number(item.level) > 0) url.searchParams.set("level", String(item.level));
+      const request = fetchWithTimeout(url, { credentials: "omit" }).then(async (response) => {
         if (!response.ok) {
-          throw new Error(`Wizard404 gear search failed with status ${response.status}`);
+          throw new Error(`Drop catalog item lookup returned HTTP ${response.status}`);
         }
-        const payload = await response.json();
-        const results = Array.isArray(payload.data?.items)
-          ? payload.data.items
-          : Array.isArray(payload.results?.gear) ? payload.results.gear : [];
-        const exactMatches = results.filter((result) => {
-          const name = result.displayName || result.display_name;
-          return typeof name === "string" && name.toLocaleLowerCase() === item.name.toLocaleLowerCase();
-        });
-        exactMatches.sort((left, right) => {
-          const leftLevel = Number(left.level);
-          const rightLevel = Number(right.level);
-          const levelDifference = Number.isFinite(leftLevel) && Number.isFinite(rightLevel) && item.level
-            ? Math.abs(leftLevel - Number(item.level)) - Math.abs(rightLevel - Number(item.level))
-            : 0;
-          const leftSchool = String(left.school || "").toLocaleLowerCase() === String(item.school || "").toLocaleLowerCase();
-          const rightSchool = String(right.school || "").toLocaleLowerCase() === String(item.school || "").toLocaleLowerCase();
-          const leftSlot = String(left.sub_type || left.slot || "").toLocaleLowerCase() === slot;
-          const rightSlot = String(right.sub_type || right.slot || "").toLocaleLowerCase() === slot;
-          return levelDifference || Number(rightSchool) - Number(leftSchool) || Number(rightSlot) - Number(leftSlot);
-        });
-        const match = exactMatches[0];
-        if (match) {
-          gearSearchRecordCache.set(cacheKey, match);
-          mergeGearSearchRecord(item, match);
+        const data = await response.json();
+        if (!data || !("item" in data)
+          || (data.item !== null && (!Number.isSafeInteger(data.item.id) || data.item.id <= 0))) {
+          throw new Error("Drop catalog returned an invalid item");
         }
-        const id = match?.templateIdString || match?.templateId || match?.id;
-        if (match?.href) {
-          const url = new URL(match.href, "https://wizard404.com");
-          if (url.hostname === "wizard404.com" && url.pathname.startsWith("/gear/")) {
-            return url.href;
-          }
-        }
-        return id ? `https://wizard404.com/gear/${encodeURIComponent(id)}` : getGearSearchUrl(item);
-      })();
-      gearWikiUrlCache.set(cacheKey, request);
-      request.catch(() => gearWikiUrlCache.delete(cacheKey));
+        return data.item;
+      });
+      catalogItemCache.set(key, request);
+      request.catch(() => catalogItemCache.delete(key));
       return request;
+    };
+
+    const getCatalogSources = (ids) => {
+      const key = [...new Set(ids)].sort((a, b) => a - b).join(",");
+      if (catalogSourceCache.has(key)) {
+        return catalogSourceCache.get(key);
+      }
+      const url = new URL("/sources", DROP_CATALOG_URL);
+      url.searchParams.set("ids", key);
+      const request = fetchWithTimeout(url, { credentials: "omit" }).then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Drop catalog returned HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        if (!data?.sources || !data.progress || typeof data.progress.complete !== "boolean") {
+          throw new Error("Drop catalog returned invalid sources");
+        }
+        return data;
+      });
+      catalogSourceCache.set(key, request);
+      request.then(() => {
+        window.setTimeout(() => {
+          if (catalogSourceCache.get(key) === request) catalogSourceCache.delete(key);
+        }, 300000);
+      }, () => catalogSourceCache.delete(key));
+      return request;
+    };
+
+    const findGearWikiUrl = async (item, slot) => {
+      try {
+        const resolved = await resolveCatalogItem(item, slot);
+        if (resolved) {
+          return `https://wizard404.com/gear/${resolved.id}`;
+        }
+      } catch (error) {
+        console.error(`Unable to resolve catalog item ${item.name}`, error);
+      }
+      return getGearSearchUrl(item);
     };
 
     const normalizeSpellName = (value) => String(value || "")
       .replace(/Wizard101 Spell Image$/i, "")
       .replace(/-item-card-background(?:\.[a-z0-9]+)?$/i, "")
-      .replace(/\s+(?:amulet|wand|athame|ring|deck|robe|hat|boots?)$/i, "")
+      .replace(/\s+(?:amulet|wand|athame|ring|deck|robe|hat|boots?|shoe)(?:\s+\d+)?$/i, "")
       .replace(/[_-]+/g, " ")
       .replace(/[^a-z0-9]+/gi, " ")
       .trim()
       .toLocaleLowerCase();
+
+    const normalizeGearSpellItemName = (value) => String(value || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/gi, " ")
+      .trim()
+      .toLocaleLowerCase();
+
+    const loadGearSpellCatalog = () => {
+      if (gearSpellCatalogPromise) {
+        return gearSpellCatalogPromise;
+      }
+      gearSpellCatalogPromise = fetchWithTimeout("assets/gear-spell-catalog.json", { credentials: "omit" })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`Local gear spell catalog returned HTTP ${response.status}`);
+          }
+          return response.json();
+        })
+        .then((catalog) => {
+          if (catalog?.schemaVersion !== 1 || !Array.isArray(catalog.items)) {
+            throw new Error("Local gear spell catalog has an unsupported format");
+          }
+          const byNameAndSlot = new Map();
+          catalog.items.forEach((record) => {
+            if (!record?.name || !record.slot
+              || !(Array.isArray(record.spells) && record.spells.length)
+                && !(Array.isArray(record.spellCandidates) && record.spellCandidates.length)) {
+              return;
+            }
+            const key = `${normalizeGearSpellItemName(record.name)}|${record.slot}`;
+            if (!byNameAndSlot.has(key)) {
+              byNameAndSlot.set(key, []);
+            }
+            byNameAndSlot.get(key).push(record);
+          });
+          return byNameAndSlot;
+        })
+        .catch((error) => {
+          gearSpellCatalogPromise = null;
+          throw error;
+        });
+      return gearSpellCatalogPromise;
+    };
+
+    const getLocalGearSpellMetadata = async (item, slot) => {
+      if (!item?.name || !slot) {
+        return { spells: [], candidates: [] };
+      }
+      const catalog = await loadGearSpellCatalog();
+      const key = `${normalizeGearSpellItemName(item.name)}|${slot}`;
+      const candidates = catalog.get(key) || [];
+      if (!candidates.length) {
+        return { spells: [], candidates: [] };
+      }
+
+      const school = normalizeGearSpellItemName(item.school);
+      const level = Number(item.level);
+      const matchingRecords = (records) => {
+        const bySpellList = new Map();
+        records.forEach((record) => {
+          const spellKey = JSON.stringify([record.spells || [], record.spellCandidates || []]);
+          if (!bySpellList.has(spellKey)) {
+            bySpellList.set(spellKey, {
+              spells: record.spells || [],
+              candidates: record.spellCandidates || []
+            });
+          }
+        });
+        return bySpellList.size === 1 ? [...bySpellList.values()][0] : null;
+      };
+      const schoolMatches = school
+        ? candidates.filter((record) => normalizeGearSpellItemName(record.school) === school)
+        : candidates;
+      const levelMatches = Number.isFinite(level) && level > 0
+        ? candidates.filter((record) => Number(record.level) === level)
+        : candidates;
+      const exactMatches = school
+        ? levelMatches.filter((record) => normalizeGearSpellItemName(record.school) === school)
+        : levelMatches;
+      return matchingRecords(exactMatches)
+        || matchingRecords(schoolMatches)
+        || matchingRecords(levelMatches)
+        || matchingRecords(candidates)
+        || { spells: [], candidates: [] };
+    };
 
     const WIZSPELLS_PROXY_URL = "https://wizard101-data-proxy.zytuber2273.workers.dev";
 
@@ -3478,11 +3536,70 @@
       return wizSpellSitemapPromise;
     };
 
+    const resolveSpellCards = async (spellNames, references, itemName, candidateNames = []) => {
+      const requestedSpellNames = [...new Set(spellNames.filter(Boolean))];
+      const uniqueCandidates = [...new Set(candidateNames.filter(Boolean))];
+      if (!requestedSpellNames.length && !uniqueCandidates.length) {
+        return { spellError: "", spellCards: [] };
+      }
+      let imageIndex = new Map();
+      let spellError = "";
+      if (uniqueCandidates.length
+        || requestedSpellNames.some((name) => !spellImages[name])) {
+        try {
+          imageIndex = await getWizSpellImageIndex();
+        } catch (error) {
+          spellError = error.message;
+          console.error(`Unable to resolve WizSpells artwork for ${itemName}`, error);
+        }
+      }
+      const uniqueSpellNames = [...new Set([
+        ...requestedSpellNames,
+        ...uniqueCandidates.filter((name) => (
+          spellImages[name] || imageIndex.has(normalizeSpellName(name))
+        ))
+      ])];
+      const referenceByName = new Map(
+        references.map((spell) => [normalizeSpellName(spell.name), spell])
+      );
+      return {
+        spellError,
+        spellCards: uniqueSpellNames.map((name) => {
+          const reference = referenceByName.get(normalizeSpellName(name));
+          const wizSpellImage = spellImages[name] || imageIndex.get(normalizeSpellName(name));
+          return {
+            name,
+            imageUrl: wizSpellImage?.imageUrl || reference?.fallbackImageUrl || "",
+            pageUrl: wizSpellImage?.pageUrl || reference?.pageUrl || "",
+            fallbackImageUrl: reference?.fallbackImageUrl || ""
+          };
+        })
+      };
+    };
+
     const loadGearMetadata = async (item, slot) => {
-      const wikiUrl = await findGearWikiUrl(item, slot);
+      let localSpellMetadata = { spells: [], candidates: [] };
+      if (!(Array.isArray(item.spells) && item.spells.length)) {
+        try {
+          localSpellMetadata = await getLocalGearSpellMetadata(item, slot);
+        } catch (error) {
+          console.error(`Unable to load local spell data for ${item.name}`, error);
+        }
+      }
+      let wikiUrl = "";
+      try {
+        wikiUrl = await findGearWikiUrl(item, slot);
+      } catch (error) {
+        console.error(`Unable to find Wizard404 gear data for ${item.name}`, error);
+        wikiUrl = item.wikiUrl || getGearSearchUrl(item);
+      }
       item.wikiUrl = wikiUrl;
       if (!/^https:\/\/wizard404\.com\/gear\/\d+\/?$/i.test(wikiUrl)) {
-        return { wikiUrl, sources: [], spellCards: [] };
+        const spellMetadata = await resolveSpellCards([
+          ...(Array.isArray(item.spells) ? item.spells : []),
+          ...localSpellMetadata.spells
+        ], [], item.name, localSpellMetadata.candidates);
+        return { wikiUrl, sources: [], ...spellMetadata };
       }
       if (gearMetadataCache.has(wikiUrl)) {
         return gearMetadataCache.get(wikiUrl);
@@ -3624,47 +3741,41 @@
           });
         }
 
+        const useLocalSpellMetadata = spellCards.length === 0;
         const spellNames = [...new Set([
           ...(Array.isArray(item.spells) ? item.spells : []),
+          ...(useLocalSpellMetadata ? localSpellMetadata.spells : []),
           ...spellCards.map((spell) => spell.name)
         ])];
-        if (spellNames.length) {
-          let imageIndex = new Map();
-          let spellError = "";
-          if (spellNames.some((name) => !spellImages[name])) {
-            try {
-              imageIndex = await getWizSpellImageIndex();
-            } catch (error) {
-              spellError = error.message;
-              console.error(`Unable to resolve WizSpells artwork for ${item.name}`, error);
-            }
-          }
-          const spellCardByName = new Map(spellCards.map((spell) => [normalizeSpellName(spell.name), spell]));
-          return {
-            wikiUrl,
-            sources: expandedSources,
-            spellError,
-            spellCards: spellNames.map((name) => {
-              const reference = spellCardByName.get(normalizeSpellName(name));
-              const wizSpellImage = spellImages[name] || imageIndex.get(normalizeSpellName(name));
-              return {
-                name,
-                imageUrl: wizSpellImage?.imageUrl || reference?.fallbackImageUrl || "",
-                pageUrl: wizSpellImage?.pageUrl || reference?.pageUrl || "",
-                fallbackImageUrl: reference?.fallbackImageUrl || ""
-              };
-            })
-          };
-        }
-        return { wikiUrl, sources: expandedSources, spellCards: [] };
+        const spellMetadata = await resolveSpellCards(
+          spellNames,
+          spellCards,
+          item.name,
+          useLocalSpellMetadata ? localSpellMetadata.candidates : []
+        );
+        return { wikiUrl, sources: expandedSources, ...spellMetadata };
       })();
-      gearMetadataCache.set(wikiUrl, request);
-      request.catch(() => gearMetadataCache.delete(wikiUrl));
-      return request;
+      const resilientRequest = request.catch(async (error) => {
+        gearMetadataCache.delete(wikiUrl);
+        if (!localSpellMetadata.spells.length
+          && !localSpellMetadata.candidates.length
+          && !(Array.isArray(item.spells) && item.spells.length)) {
+          throw error;
+        }
+        console.error(`Unable to load Wizard404 details for ${item.name}; using local spell data`, error);
+        const spellMetadata = await resolveSpellCards([
+          ...(Array.isArray(item.spells) ? item.spells : []),
+          ...localSpellMetadata.spells
+        ], [], item.name, localSpellMetadata.candidates);
+        return { wikiUrl, sources: [], ...spellMetadata };
+      });
+      gearMetadataCache.set(wikiUrl, resilientRequest);
+      resilientRequest.catch(() => gearMetadataCache.delete(wikiUrl));
+      return resilientRequest;
     };
 
     const hydrateGearCard = (card, item) => {
-      item.wikiUrl = item.wikiUrl || getGearSearchUrl(item);
+      item.wikiUrl = getGearSearchUrl(item);
       updateGearSlotSymbol(card);
       findGearWikiUrl(item, card.dataset.equipmentSlot).then((wikiUrl) => {
         if (getSelectedGear(card) !== item) {
@@ -3686,8 +3797,8 @@
         if (metadata.spellCards.length) {
           item.spellCards = metadata.spellCards;
           item.spells = metadata.spellCards.map((spell) => spell.name);
-          item.spellLookupError = metadata.spellError;
         }
+        item.spellLookupError = metadata.spellError || "";
         renderGearCard(card, item);
         updateGearSlotSymbol(card);
         renderPinPanel(card.closest(".gear-checkpoint"));
@@ -3733,14 +3844,39 @@
         return;
       }
       status.textContent = "Loading drop sources from Wizard404…";
-      const results = await Promise.all(equipped.map(async ({ card, item, slot }) => {
-        try {
-          return { card, item, slot, metadata: await loadGearMetadata(item, slot) };
-        } catch (error) {
-          console.error(`Unable to load drop sources for ${item.name}`, error);
-          return { card, item, slot, error };
+      let progress = null;
+      let results;
+      try {
+        const resolved = await Promise.all(equipped.map(async (entry) => {
+          try {
+            return { ...entry, catalogItem: await resolveCatalogItem(entry.item, entry.slot) };
+          } catch (error) {
+            console.error(`Unable to resolve catalog item ${entry.item.name}`, error);
+            return { ...entry, catalogItem: null };
+          }
+        }));
+        const ids = resolved.flatMap(({ catalogItem }) => catalogItem ? [catalogItem.id] : []);
+        let sources = {};
+        if (ids.length) {
+          const catalog = await getCatalogSources(ids);
+          progress = catalog.progress;
+          sources = catalog.sources;
         }
-      }));
+        results = resolved.map(({ catalogItem, ...entry }) => ({
+          ...entry,
+          metadata: { sources: catalogItem ? (sources[catalogItem.id] || []) : [] }
+        }));
+      } catch (error) {
+        console.error("Unable to load shared drop catalog; checking existing sources", error);
+        results = await Promise.all(equipped.map(async ({ card, item, slot }) => {
+          try {
+            return { card, item, slot, metadata: await loadGearMetadata(item, slot) };
+          } catch (metadataError) {
+            console.error(`Unable to load drop sources for ${item.name}`, metadataError);
+            return { card, item, slot, error: metadataError };
+          }
+        }));
+      }
       if (reportRequestIds.get(report) !== requestId) {
         return;
       }
@@ -3771,6 +3907,7 @@
 
       const categoryTitles = {
         "dropped-by": "Dropped By",
+        "associated-mob": "Associated Mob Drops",
         crafted: "Crafted",
         "scene-objects": "From Scene Objects",
         "crafted-by": "Crafted By",
@@ -3779,6 +3916,7 @@
       };
       const categoryPrefixes = {
         "dropped-by": "Dropped by ",
+        "associated-mob": "Possible drop from ",
         "scene-objects": "From ",
         "crafted-by": "Crafted by ",
         crafted: "Crafted by ",
@@ -3796,7 +3934,7 @@
       groupsContainer.classList.toggle("drop-report__groups--three-columns", sourceGroups.size > 30);
 
       [...groupsByCategory.entries()].sort(([left], [right]) => {
-        const priority = { "dropped-by": 0, crafted: 1 };
+        const priority = { "dropped-by": 0, "associated-mob": 0, crafted: 1 };
         return (priority[left] ?? 2) - (priority[right] ?? 2) || left.localeCompare(right);
       }).forEach(([category, sources]) => {
         const group = document.createElement("section");
@@ -3853,6 +3991,11 @@
       status.textContent = unavailableCount
         ? `Drop information is unavailable for ${unavailableCount} of ${equipped.length} equipped item(s); search links are shown instead.`
         : `Drop sources loaded for ${equipped.length} equipped item(s).`;
+      if (progress) {
+        status.textContent += progress.complete
+          ? " Catalog includes associated mob drops; shared loot and chests may affect the source. Crafting and other sources are not included."
+          : ` Catalog is still building (${progress.indexed} of ${progress.total} mobs indexed); results are incomplete and may include shared loot or chests.`;
+      }
     };
 
     const openGearSearch = async (card) => {
