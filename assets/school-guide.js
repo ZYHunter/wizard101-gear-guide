@@ -91,6 +91,27 @@
       checkpointContainer.append(checkpoint);
     }
 
+    const addDropReportInfo = (report) => {
+      const info = document.createElement("details");
+      info.className = "drop-report__info";
+      const button = document.createElement("summary");
+      button.className = "checkpoint-info__button";
+      button.setAttribute("aria-label", "About the Drop Report");
+      button.textContent = "i";
+      const tooltip = document.createElement("div");
+      tooltip.className = "drop-report__info-text";
+      const emphasis = document.createElement("strong");
+      emphasis.textContent = "dropped";
+      tooltip.append(
+        "Drop Report only automatically lists items that are ",
+        emphasis,
+        " by enemies. Any items that are crafted, come from chests, or are quest rewards will not display. It is more reliable to navigate to the associated Wizard404 link by hovering over the equipment symbol."
+      );
+      info.append(button, tooltip);
+      report.append(info);
+    };
+    document.querySelectorAll("[data-drop-report]").forEach(addDropReportInfo);
+
     const worldSymbols = {
       0: "wizard-city",
       30: "aquila",
@@ -381,6 +402,55 @@
     gearSetHeader.querySelector("[data-gear-set-position]").textContent =
       `Set 1 of ${level100Grids.length + level100ExtraSets.length}`;
 
+    const level130Checkpoint = document.querySelector('.gear-checkpoint[data-checkpoint="130"]');
+    const level130GearList = level130Checkpoint?.querySelector(".gear-list");
+    const level130BaseGrid = level130GearList?.querySelector('.gear-grid[data-gear-set-index="0"]')
+      || level130GearList?.querySelector(".gear-grid");
+    const deityRecords = window.level130DeityGear?.filter((record) => record[2] === activeSchoolName);
+    if (!level130BaseGrid || deityRecords?.length !== 6) {
+      throw new Error(`Level 130 Deity gear is unavailable for ${activeSchool}`);
+    }
+    const deitySlots = {};
+    deityRecords.forEach(([name, slot, school, level, stats, sockets, noAuction]) => {
+      const id = `level-130-deity-${activeSchool}-${slot}`;
+      if (deitySlots[slot]) {
+        throw new Error(`Duplicate Level 130 Deity ${slot} for ${activeSchool}`);
+      }
+      deitySlots[slot] = id;
+      gearItems[id] = {
+        name, slot, school, level, stats, sockets, noAuction,
+        wikiUrl: `https://wizard404.com/gear?search=${encodeURIComponent(name)}`
+      };
+      gorgonCatalog.push([name, slot, school, level, stats, sockets, noAuction]);
+    });
+    const deityGrid = level130BaseGrid.cloneNode(true);
+    deityGrid.dataset.gearSetIndex = "1";
+    deityGrid.dataset.gearSetTitle = "Deity Set";
+    deityGrid.setAttribute("aria-label", "Deity Set gear");
+    deityGrid.hidden = true;
+    deityGrid.querySelectorAll(".gear-card[data-equipment-slot]").forEach((card) => {
+      const slot = card.dataset.equipmentSlot;
+      if (slot !== "amulet" && slot !== "deck") {
+        if (!deitySlots[slot]) {
+          throw new Error(`Level 130 Deity gear is missing ${slot} for ${activeSchool}`);
+        }
+        card.dataset.itemId = deitySlots[slot];
+      }
+      card.removeAttribute("data-bazaar-guidance");
+      delete card.dataset.assumedHealth;
+      card.querySelectorAll("p").forEach((paragraph) => paragraph.remove());
+      card.classList.add("gear-card--catalog");
+      card.classList.remove("gear-card--missing");
+    });
+    level130GearList.querySelectorAll(".gear-grid").forEach((grid) => {
+      if (grid !== level130BaseGrid) grid.remove();
+    });
+    level130GearList.append(deityGrid);
+    if (!level130GearList.querySelector(".gear-list__header")) {
+      level130GearList.prepend(gearSetHeader.cloneNode(true));
+    }
+    level130GearList.querySelector("[data-gear-set-position]").textContent = "Set 1 of 2";
+
     checkpoints.forEach((checkpoint) => {
       const setTitle = checkpoint.querySelector(".gear-set-name");
       if (setTitle) {
@@ -393,6 +463,8 @@
     const originalEmptyLabelByCard = new WeakMap();
     const searchPreviousGearByCard = new WeakMap();
     const gearMetadataCache = new Map();
+    const itemSpellCache = new Map();
+    const exactSpellItems = new WeakSet();
     const recipeMetadataCache = new Map();
     let gearSpellCatalogPromise = null;
     const powerPipGemCache = new Map();
@@ -412,7 +484,13 @@
     const percentStats = new Set(["damage", "resist", "power-pip", "accuracy", "pierce"]);
     let selectedPet = "quint";
     let setBonusStats = [{ amount: "", stat: "" }];
-    let customPetStats = [{ amount: "", stat: "" }];
+    let customPetStats = [null];
+    let customPetGemTalent = null;
+    let customPetGemLookup = 0;
+    const maxPetAttributes = { Strength: 255, Intellect: 250, Agility: 260, Will: 260, Power: 250 };
+    const customPetAttributes = Object.fromEntries(
+      Object.entries(maxPetAttributes).map(([name, value]) => [name, String(value)])
+    );
     const customPetGemSlot = {
       itemName: "Custom Pet",
       socketType: "SOCKETTYPE_STAR",
@@ -1034,11 +1112,11 @@
           effect.stat === statName ? subtotal + effect.amount : subtotal, 0);
         return total + gemValue - includedValue;
       }, 0);
-      const petGemTotal = selectedPet === "custom"
-        ? customPetGemSlot.effects.reduce((total, effect) =>
-          effect.stat === statName ? total + effect.amount : total, 0)
+      const directPetGemTotal = selectedPet === "custom" && customPetGemSlot.selectedGem
+        && !/^Jewel-ST-Talent-/.test(customPetGemSlot.selectedGem.objectName || customPetGemSlot.selectedGem.object_name || "")
+        ? customPetGemSlot.effects.reduce((total, effect) => total + (effect.stat === statName ? effect.amount : 0), 0)
         : 0;
-      return equippedGemTotal + petGemTotal;
+      return equippedGemTotal + directPetGemTotal;
     };
     const getPinStatTotal = (checkpoint, statName) => (pinSlotsByCheckpoint[getGemSlotsKey(checkpoint)] || [])
       .reduce((total, slot) => total + slot.effects.reduce((subtotal, effect) => {
@@ -1292,15 +1370,11 @@
       const assetSchool = selectedSchool && selectedSchool !== "All"
         ? selectedSchool
         : effectSchool || "Prismatic";
-      shape.src = isFilled && assetShape
-        ? `assets/symbols/gems/filled/Jewel_${assetShape}_${assetSchool}.png`
-        : `assets/symbols/gems/${gemSocketIcons[slot.socketType]}`;
-      const petGemIcon = row.querySelector(".custom-pet__star-gem-icon");
-      if (petGemIcon) {
-        const iconUrl = slot.selectedGem?.resolved_icon_url || slot.selectedGem?.icon_url || "";
-        petGemIcon.src = iconUrl;
-        petGemIcon.hidden = !iconUrl;
-      }
+      shape.src = isFilled && row.dataset.customPetGem === "true"
+        ? "assets/symbols/pets/pet-filled-star.png"
+        : isFilled && assetShape
+          ? `assets/symbols/gems/filled/Jewel_${assetShape}_${assetSchool}.png`
+          : `assets/symbols/gems/${gemSocketIcons[slot.socketType]}`;
       row.querySelector(".gem-socket-row__controls").classList.toggle("gem-socket-row__controls--equipped", isFilled);
       search.disabled = isFilled;
       search.setAttribute("aria-hidden", String(isFilled));
@@ -1842,15 +1916,18 @@
           total = items.length;
           allResultsLoaded = true;
         } else {
-          const endpoint = new URL("https://wizard404.com/api/search");
-          endpoint.searchParams.set("view", "items");
-          endpoint.searchParams.set("type", "gear");
-          endpoint.searchParams.set("sub_type", "jewel");
-          endpoint.searchParams.set("adjective", gemSocketFilters[slot.socketType]);
-          if (search.stat !== "accuracy" && search.apiQuery) {
-            endpoint.searchParams.set("q", search.apiQuery);
+          const isPetJewel = slot.socketType === "SOCKETTYPE_STAR";
+          const endpoint = new URL(isPetJewel ? "/pet-jewels" : "https://wizard404.com/api/search", DROP_CATALOG_URL);
+          if (isPetJewel) {
+            endpoint.searchParams.set("q", query);
+          } else {
+            endpoint.searchParams.set("view", "items");
+            endpoint.searchParams.set("type", "gear");
+            endpoint.searchParams.set("sub_type", "jewel");
+            endpoint.searchParams.set("adjective", gemSocketFilters[slot.socketType]);
+            if (search.stat !== "accuracy" && search.apiQuery) endpoint.searchParams.set("q", search.apiQuery);
+            endpoint.searchParams.set("per_page", "480");
           }
-          endpoint.searchParams.set("per_page", "480");
           const response = await fetchSiteData(endpoint, {
             headers: { Accept: "application/json" },
             credentials: "omit"
@@ -1863,7 +1940,7 @@
             throw new Error("Wizard404 returned an unexpected gem search response");
           }
           items = payload.data.items;
-          if (!search.apiQuery || search.stat === "accuracy") {
+          if (!isPetJewel && (!search.apiQuery || search.stat === "accuracy")) {
             const pageCount = Number(payload.data.pagination.total_pages);
             if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 20) {
               throw new Error("Wizard404 returned an invalid gem result page count");
@@ -1890,7 +1967,9 @@
           if (!Number.isFinite(total)) {
             throw new Error("Wizard404 returned an invalid gem match count");
           }
-          allResultsLoaded = !search.apiQuery || search.stat === "accuracy";
+          allResultsLoaded = isPetJewel
+            ? Number(payload.data.pagination.total_pages) <= 1
+            : !search.apiQuery || search.stat === "accuracy";
         }
         if (slot.searchRequestId !== requestId) {
           return;
@@ -2064,6 +2143,10 @@
         slot.searchRequestId += 1;
         window.clearTimeout(slot.searchTimer);
         resetGemSlot(slot, row);
+        if (isCustomPetGem) {
+          customPetGemLookup += 1;
+          customPetGemTalent = null;
+        }
         updateGemSlotVisual(panel, slot, index);
         if (isCustomPetGem) {
           renderPetSelection();
@@ -2111,6 +2194,9 @@
           updateGemSlotVisual(panel, slot, index);
           if (isCustomPetGem) {
             renderPetSelection();
+            if (/^Jewel-ST-Talent-/.test(item.objectName || item.object_name || "") || !effects.length) {
+              resolveCustomPetGemTalent(item);
+            }
           }
           updatePetTotals();
         }
@@ -2381,7 +2467,7 @@
       const statIcon = iconBySuffix[statName];
       const statIcons = Array.isArray(statIcon) ? statIcon : statIcon ? [statIcon] : [];
       const label = `${school ? `${school} ` : isUniversal ? "Universal " : ""}${statLabelsBySuffix[statName] || statName.replace(/([a-z])([A-Z])/g, "$1 $2")}`;
-      const percent = /(?:Accuracy|Damage|ArmorPiercing|Healing|ReduceDamage|PowerPip)$/.test(statName)
+      const percent = /(?:Accuracy|Damage|ArmorPiercing|Healing|ReduceDamage|PowerPip|StunResistance)$/.test(statName)
         && !statName.startsWith("Flat");
       const suffix = key === "MaxHealth" ? "MAX"
         : key === "MaxMana" ? "MAX"
@@ -2753,10 +2839,13 @@
           const baseKey = getGearCatalogEntryKey(record);
           const localCandidates = localMatchesByKey.get(baseKey);
           if (localCandidates) {
-            const matchingRecord = localCandidates.find((candidate) =>
+            const exactRecord = localCandidates.find((candidate) =>
               hasSameGearCatalogData(candidate, record)
-            ) || localCandidates[0];
-            const onlineMetadata = record[7] || {};
+            );
+            const matchingRecord = exactRecord || localCandidates[0];
+            const onlineMetadata = { ...record[7] };
+            delete onlineMetadata.wikiUrl;
+            delete onlineMetadata.searchRecord;
             const localMetadata = matchingRecord[7] || {};
             matchingRecord[7] = {
               ...onlineMetadata,
@@ -2977,10 +3066,12 @@
         const heading = document.createElement("h4");
         heading.textContent = "Spells";
         const spellList = document.createElement("ul");
-        const spellCardsByName = new Map((item.spellCards || []).map((spell) => [spell.name, spell]));
-        item.spells.forEach((spellName) => {
+        const spellEntries = Array.isArray(item.spellCards) && item.spellCards.length
+          ? item.spellCards
+          : item.spells.map((name) => ({ name, ...spellImages[name] }));
+        spellEntries.forEach((spellImage) => {
+          const spellName = spellImage.name;
           const spell = document.createElement("li");
-          const spellImage = spellCardsByName.get(spellName) || spellImages[spellName];
           if (spellImage?.imageUrl && spellImage?.pageUrl) {
             const link = document.createElement("a");
             link.className = "item-stat-card__spell-link";
@@ -3015,6 +3106,12 @@
             fallback.textContent = `${spellName} card art unavailable`;
             spell.append(fallback);
           }
+          if (spellImage.count > 1) {
+            const count = document.createElement("span");
+            count.className = "item-stat-card__spell-count";
+            count.textContent = `x${spellImage.count}`;
+            spell.append(count);
+          }
           spellList.append(spell);
         });
         spells.append(heading, spellList);
@@ -3025,7 +3122,7 @@
           spells.append(status);
         }
         panel.append(spells);
-      } else if (item.spellCount || item.spellLookupError) {
+      } else if (item.spellCount || item.spellLookupError || item.spellLookupPending) {
         const spells = document.createElement("section");
         spells.className = "item-stat-card__spells";
         const heading = document.createElement("h4");
@@ -3042,6 +3139,12 @@
           const status = document.createElement("p");
           status.className = "item-stat-card__spell-status";
           status.textContent = `Spell card lookup failed: ${item.spellLookupError}`;
+          spells.append(status);
+        }
+        if (item.spellLookupPending) {
+          const status = document.createElement("p");
+          status.className = "item-stat-card__spell-status";
+          status.textContent = "Looking up spell cards...";
           spells.append(status);
         }
         panel.append(spells);
@@ -3340,6 +3443,31 @@
         console.error(`Unable to resolve catalog item ${item.name}`, error);
       }
       return getGearSearchUrl(item);
+    };
+
+    const getExactItemSpells = (id) => {
+      if (itemSpellCache.has(id)) return itemSpellCache.get(id);
+      const url = new URL("/item-spells", DROP_CATALOG_URL);
+      url.searchParams.set("id", String(id));
+      const request = fetchWithTimeout(url, { credentials: "omit" }).then(async (response) => {
+        if (response.status === 404) throw new Error("Spell lookup requires the updated dropdata Worker");
+        if (!response.ok) throw new Error(`Spell lookup returned HTTP ${response.status}`);
+        const data = await response.json();
+        if (data?.itemId !== id || !Array.isArray(data.spells)
+          || data.spells.some((spell) => !Number.isSafeInteger(spell.id) || spell.id <= 0
+            || typeof spell.name !== "string" || !spell.name.trim()
+            || !Number.isSafeInteger(spell.count) || spell.count <= 0)) {
+          throw new Error("Drop catalog returned invalid spell data");
+        }
+        return data.spells.map((spell) => ({
+          ...spell,
+          imageUrl: `https://wizard404.com/resolve-spell-card/${spell.id}?is_item_card=true`,
+          pageUrl: `https://wizard404.com/spell/${spell.id}`
+        }));
+      });
+      itemSpellCache.set(id, request);
+      request.catch(() => itemSpellCache.delete(id));
+      return request;
     };
 
     const normalizeSpellName = (value) => String(value || "")
@@ -3774,10 +3902,22 @@
       return resilientRequest;
     };
 
-    const hydrateGearCard = (card, item) => {
-      item.wikiUrl = getGearSearchUrl(item);
+    const hydrateGearCard = (card, item, lookupExactSpells = false) => {
+      if (lookupExactSpells) exactSpellItems.add(item);
+      lookupExactSpells = exactSpellItems.has(item);
+      const knownWikiUrl = /^https:\/\/wizard404\.com\/gear\/\d+\/?$/i.test(item.wikiUrl || "")
+        ? item.wikiUrl : "";
+      item.wikiUrl = knownWikiUrl || getGearSearchUrl(item);
       updateGearSlotSymbol(card);
-      findGearWikiUrl(item, card.dataset.equipmentSlot).then((wikiUrl) => {
+      const wikiRequest = knownWikiUrl
+        ? Promise.resolve(knownWikiUrl)
+        : lookupExactSpells
+          ? resolveCatalogItem(item, card.dataset.equipmentSlot).then((resolved) => {
+            if (!resolved) throw new Error("No unique Wizard404 item was found");
+            return `https://wizard404.com/gear/${resolved.id}`;
+          })
+          : findGearWikiUrl(item, card.dataset.equipmentSlot);
+      wikiRequest.then((wikiUrl) => {
         if (getSelectedGear(card) !== item) {
           return;
         }
@@ -3789,8 +3929,37 @@
       }).catch((error) => {
         console.error(`Unable to load Wizard404 item data for ${item.name}`, error);
       });
+      if (lookupExactSpells) {
+        item.spells = [];
+        item.spellCards = [];
+        item.spellLookupError = "";
+        item.spellLookupPending = true;
+        renderGearCard(card, item);
+        wikiRequest.then(async (wikiUrl) => {
+          const match = wikiUrl.match(/^https:\/\/wizard404\.com\/gear\/(\d+)\/?$/i);
+          const id = match ? Number(match[1]) : 0;
+          if (!Number.isSafeInteger(id) || id <= 0) {
+            throw new Error("No unique Wizard404 item was found");
+          }
+          return getExactItemSpells(id);
+        }).then((spells) => {
+          if (getSelectedGear(card) !== item) return;
+          item.spellCards = spells;
+          item.spells = spells.map((spell) => spell.name);
+          item.spellCount = 0;
+          item.spellLookupPending = false;
+          renderGearCard(card, item);
+        }).catch((error) => {
+          console.error(`Unable to load exact spell cards for ${item.name}`, error);
+          if (getSelectedGear(card) !== item) return;
+          item.spellLookupPending = false;
+          item.spellLookupError = error.message;
+          renderGearCard(card, item);
+        });
+        return;
+      }
       loadGearMetadata(item, card.dataset.equipmentSlot).then((metadata) => {
-        if (getSelectedGear(card) !== item) {
+        if (getSelectedGear(card) !== item || exactSpellItems.has(item)) {
           return;
         }
         item.wikiUrl = metadata.wikiUrl;
@@ -3891,23 +4060,21 @@
           }
           sourceGroups.get(key).slots.add(slot);
         };
-        if (!metadata?.sources.length) {
+        const mobSources = (metadata?.sources || []).filter((source) =>
+          source.category === "dropped-by" || source.category === "associated-mob"
+        );
+        if (!mobSources.length) {
           unavailableCount += 1;
           addSource("unavailable", item.name, item.wikiUrl || getGearSearchUrl(item));
           return;
         }
-        metadata.sources.forEach((source) => {
-          if (source.category === "crafted") {
-            addSource(source.category, source.name, source.url, source.recipeName, source.crafterName, source.crafterUrl);
-          } else {
-            addSource(source.category, source.name, source.url);
-          }
+        mobSources.forEach((source) => {
+          addSource("dropped-by", source.name, source.url);
         });
       });
 
       const categoryTitles = {
         "dropped-by": "Dropped By",
-        "associated-mob": "Associated Mob Drops",
         crafted: "Crafted",
         "scene-objects": "From Scene Objects",
         "crafted-by": "Crafted By",
@@ -3916,7 +4083,6 @@
       };
       const categoryPrefixes = {
         "dropped-by": "Dropped by ",
-        "associated-mob": "Possible drop from ",
         "scene-objects": "From ",
         "crafted-by": "Crafted by ",
         crafted: "Crafted by ",
@@ -3934,7 +4100,7 @@
       groupsContainer.classList.toggle("drop-report__groups--three-columns", sourceGroups.size > 30);
 
       [...groupsByCategory.entries()].sort(([left], [right]) => {
-        const priority = { "dropped-by": 0, "associated-mob": 0, crafted: 1 };
+        const priority = { "dropped-by": 0, crafted: 1 };
         return (priority[left] ?? 2) - (priority[right] ?? 2) || left.localeCompare(right);
       }).forEach(([category, sources]) => {
         const group = document.createElement("section");
@@ -4051,7 +4217,7 @@
       renderGearCard(card, selectedItem);
       updateGearSlotSymbol(card);
       const checkpoint = card.closest(".gear-checkpoint");
-      hydrateGearCard(card, selectedItem);
+      hydrateGearCard(card, selectedItem, true);
       renderGemPanel(checkpoint);
       renderPinPanel(checkpoint);
       updatePetTotals();
@@ -4384,6 +4550,7 @@
         reportGroups.append(group);
       });
       report.append(reportHeading, reportGroups);
+      addDropReportInfo(report);
       popup.append(cards, report);
       checkpointPicker.append(popup);
 
@@ -4544,15 +4711,142 @@
       ]
     };
 
-    const petStatOptionValues = {
-      health: "MaxHealth",
-      damage: activeSchoolDamageStat,
-      resist: `${activeSchoolName}ReduceDamage`,
-      "power-pip": "PowerPip",
-      accuracy: `${activeSchoolName}Accuracy`,
-      critical: `${activeSchoolName}CriticalHit`,
-      "critical-block": `${activeSchoolName}Block`,
-      pierce: `${activeSchoolName}ArmorPiercing`
+    const talentStatRules = {
+      Damage01: ["Strength", "Will", 0.0025],
+      Damage02: ["Strength", "Will", 0.005],
+      Damage03: ["Strength", "Will", 0.0075],
+      ReduceDamage01: ["Strength", "Agility", 0.004],
+      ReduceDamage02: ["Strength", "Agility", 0.008],
+      ReduceDamage03: ["Strength", "Agility", 0.012],
+      Accuracy01: ["Intellect", "Agility", 0.0025],
+      Accuracy02: ["Intellect", "Agility", 0.005],
+      Accuracy03: ["Intellect", "Agility", 0.0075],
+      ArmorPiercing01: ["Strength", "Agility", 0.0015],
+      ArmorPiercing02: ["Strength", "Agility", 0.0025],
+      CriticalHit01: ["Agility", "Will", 0.02],
+      CriticalHit02: ["Agility", "Will", 0.024],
+      Block01: ["Intellect", "Will", 0.02],
+      Block02: ["Intellect", "Will", 0.024]
+    };
+    const talentSearchCache = new Map();
+    const fetchTalents = (query) => {
+      const key = query.toLowerCase();
+      if (!talentSearchCache.has(key)) {
+        const url = new URL("/talents", DROP_CATALOG_URL);
+        url.searchParams.set("q", query);
+        const request = fetchWithTimeout(url, { credentials: "omit" }).then(async (response) => {
+          if (response.status === 404) throw new Error("Talent search requires the updated dropdata Worker");
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          if (!Array.isArray(data.talents)) throw new Error("Invalid talent data");
+          return data.talents;
+        });
+        talentSearchCache.set(key, request);
+        request.catch(() => talentSearchCache.delete(key));
+      }
+      return talentSearchCache.get(key);
+    };
+    const resolveCustomPetGemTalent = async (item) => {
+      const lookup = ++customPetGemLookup;
+      customPetGemTalent = null;
+      try {
+        const objectName = item.objectName || item.object_name || "";
+        const talentObjectName = objectName.replace(/^Jewel-ST-/, "");
+        const query = getGemBaseName(item).replace(/\s+\S+$/, "");
+        if (!talentObjectName.startsWith("Talent-") || query.length < 2) throw new Error("Gem talent identity unavailable");
+        const matches = (await fetchTalents(query)).filter((talent) => talent.objectName === talentObjectName);
+        if (matches.length !== 1) throw new Error("Gem talent could not be matched");
+        if (lookup !== customPetGemLookup) return;
+        customPetGemTalent = matches[0];
+        maximizeBoostedPetAttributes(matches[0]);
+      } catch (error) {
+        if (lookup !== customPetGemLookup) return;
+        console.error("Unable to resolve custom pet jewel talent", error);
+      }
+      renderPetSelection();
+      updatePetTotals();
+    };
+    const selectedPetTalents = () => [
+      ...customPetStats.filter(Boolean),
+      ...(customPetGemTalent ? [customPetGemTalent] : [])
+    ];
+    const maximizeBoostedPetAttributes = (talent) => {
+      talent.attributes.forEach(({ stat_name, value }) => {
+        if (Object.prototype.hasOwnProperty.call(maxPetAttributes, stat_name) && Number(value) > 0) {
+          customPetAttributes[stat_name] = String(maxPetAttributes[stat_name]);
+        }
+      });
+    };
+    const getPetAttributeBoosts = () => {
+      const boosts = Object.fromEntries(Object.keys(maxPetAttributes).map((name) => [name, 0]));
+      selectedPetTalents().flatMap((talent) => talent.attributes).forEach(({ stat_name, value }) => {
+        if (Object.prototype.hasOwnProperty.call(boosts, stat_name) && Number.isFinite(Number(value))) {
+          boosts[stat_name] += Number(value);
+        }
+      });
+      return boosts;
+    };
+    const hasInvalidPetAttributes = () => Object.entries(customPetAttributes).some(([name, value]) =>
+      value === "" || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > maxPetAttributes[name]);
+    const getPetAttributeHint = () => {
+      if (customPetGemSlot.selectedGem && !customPetGemTalent
+        && (/^Jewel-ST-Talent-/.test(customPetGemSlot.selectedGem.objectName || customPetGemSlot.selectedGem.object_name || "")
+          || !customPetGemSlot.effects.length)) {
+        return "Pet jewel talent is not resolved; calculated bonuses are unavailable.";
+      }
+      return hasInvalidPetAttributes()
+        ? "Enter a whole number within each attribute's allowed range."
+        : "";
+    };
+    const getPetAttributes = () => {
+      if (customPetGemSlot.selectedGem && !customPetGemTalent
+        && (/^Jewel-ST-Talent-/.test(customPetGemSlot.selectedGem.objectName || customPetGemSlot.selectedGem.object_name || "")
+          || !customPetGemSlot.effects.length)) return null;
+      const values = {};
+      const boosts = getPetAttributeBoosts();
+      for (const [name, value] of Object.entries(customPetAttributes)) {
+        if (value === "" || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > maxPetAttributes[name]) return null;
+        values[name] = Number(value) + boosts[name];
+      }
+      return values;
+    };
+    const getTalentStatEffects = (talent) => {
+      const attributes = getPetAttributes();
+      if (!talent || !attributes) return [];
+      return talent.effects.flatMap((effect) => {
+        if (effect.kind !== "StatisticEffectInfo") return [];
+        const special = {
+          PetTalentLifeHealing01: ["OutgoingHealing", "Strength", "Will", 0.003],
+          PetTalentLifeHealing02: ["OutgoingHealing", "Strength", "Will", 0.0065],
+          PetTalentIncHealing01: ["IncomingHealing", "Intellect", "Agility", 0.003],
+          PetTalentIncHealing02: ["IncomingHealing", "Intellect", "Agility", 0.0065],
+          PetTalentStunResistance01: ["StunResistance", "Strength", "Intellect", 0.004],
+          PetTalentStunResistance02: ["StunResistance", "Strength", "Intellect", 0.008],
+          PetTalentMaxHealth01: ["MaxHealth", "Agility", "Will", 0.06],
+          PetTalentMaxHealth02: ["MaxHealth", "Agility", "Will", 0.08],
+          PetTalentMaxHealth03: ["MaxHealth", "Agility", "Will", 0.1],
+          PetTalentMaxHealth04: ["MaxHealth", "Agility", "Will", 0.12]
+        }[effect.name];
+        if (special) {
+          const [stat, first, second, factor] = special;
+          return [{ stat, amount: Math.max(1, Math.round((2 * attributes[first] + 2 * attributes[second] + attributes.Power) * factor)) }];
+        }
+        const match = /^PetTalent(All|Balance|Death|Fire|Ice|Life|Myth|Storm)(Damage|ReduceDamage|Accuracy|ArmorPiercing|CriticalHit|Block)(0[1-3])$/.exec(effect.name || "");
+        if (!match) return [];
+        const rule = talentStatRules[match[2] + match[3]];
+        if (!rule) return [];
+        const [first, second, baseFactor] = rule;
+        const factor = match[2] === "CriticalHit" && match[1] !== "All" && match[3] === "02" ? 0.025 : baseFactor;
+        return [{ stat: `${match[1]}${match[2]}`, amount: Math.max(1, Math.round((2 * attributes[first] + 2 * attributes[second] + attributes.Power) * factor)) }];
+      });
+    };
+    const hasIncompleteCustomPet = () => {
+      const unresolvedJewel = customPetGemSlot.selectedGem && !customPetGemTalent
+        && (/^Jewel-ST-Talent-/.test(customPetGemSlot.selectedGem.objectName || customPetGemSlot.selectedGem.object_name || "")
+          || !customPetGemSlot.effects.length);
+      const statTalents = selectedPetTalents().filter((talent) => talent.effects.some((effect) => effect.kind === "StatisticEffectInfo"));
+      return Boolean(unresolvedJewel || (statTalents.length && (!getPetAttributes() || statTalents.some((talent) =>
+        getTalentStatEffects(talent).length !== talent.effects.filter((effect) => effect.kind === "StatisticEffectInfo").length))));
     };
     const petTotalLabels = {
       health: "Health",
@@ -4565,10 +4859,8 @@
       pierce: "Pierce"
     };
 
-    const getCustomPetTotal = (statName) => customPetStats.reduce((total, row) => {
-      const amount = Number(row.amount);
-      return gearStatTotals[row.stat] === statName && Number.isFinite(amount) ? total + amount : total;
-    }, 0);
+    const getCustomPetTotal = (statName) => selectedPetTalents().flatMap(getTalentStatEffects)
+      .reduce((total, effect) => total + (gearStatTotals[effect.stat] === statName ? effect.amount : 0), 0);
 
     const renderPinStatRows = (checkpoint) => {
       const list = checkpoint.querySelector(".stat-list");
@@ -4579,6 +4871,13 @@
           totals.set(effect.statKey, (totals.get(effect.statKey) || 0) + effect.amount);
         });
       });
+      if (selectedPet === "custom" && !hasIncompleteCustomPet()) {
+        selectedPetTalents().flatMap(getTalentStatEffects).forEach(({ stat, amount }) => {
+          if (["OutgoingHealing", "IncomingHealing", "StunResistance"].includes(stat)) {
+            totals.set(stat, (totals.get(stat) || 0) + amount);
+          }
+        });
+      }
 
       totals.forEach((amount, statKey) => {
         const details = getGearStatDetails(statKey);
@@ -4616,48 +4915,32 @@
       return row;
     };
 
-    const createPetStatSelector = (selectedStat, index) => {
-      const picker = document.createElement("label");
-      picker.className = "custom-pet__stat-picker";
-      picker.setAttribute("aria-label", `Choose pet stat ${index + 1}`);
-      const preview = document.createElement("span");
-      preview.className = "custom-pet__stat-preview";
-      preview.setAttribute("aria-hidden", "true");
-      if (selectedStat) {
-        const details = getGearStatDetails(selectedStat);
-        preview.append(createStatSymbols(details.icons, "stat-symbol-group", details.label));
-      } else {
-        preview.textContent = "…";
-      }
-      const select = document.createElement("select");
-      select.className = "custom-pet__stat-select";
-      select.setAttribute("aria-label", `Choose pet stat ${index + 1}`);
-      const placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.textContent = "Choose stat";
-      select.append(placeholder);
-      statLabels.forEach(([totalStat, label]) => {
-        const option = document.createElement("option");
-        option.value = petStatOptionValues[totalStat];
-        option.textContent = label;
-        select.append(option);
+    const formatCustomPetTalent = (rowData) => {
+      const values = getTalentStatEffects(rowData).map((effect) => {
+        const details = getGearStatDetails(effect.stat);
+        return `+${effect.amount}${details.percent ? "%" : ""} ${details.label}`;
       });
-      select.value = selectedStat;
-      picker.append(preview, select);
-      return picker;
+      rowData.attributes.forEach(({ stat_name, value }) => values.push(`+${value} ${stat_name}`));
+      const value = values.join(", ");
+      const statEffectCount = rowData.effects.filter((effect) => effect.kind === "StatisticEffectInfo").length;
+      const incomplete = statEffectCount > getTalentStatEffects(rowData).length;
+      return `${rowData.name}${value ? `: ${value}` : ""}${incomplete ? (getPetAttributes() ? " (stat calculation unavailable)" : " (enter valid attributes and resolve jewel)") : ""}`;
     };
 
     const renderCustomPetRow = (container, rowData, index) => {
-      if (rowData.stat && Number(rowData.amount) > 0) {
-        const row = createGearStatRow({ amount: Number(rowData.amount), stat: rowData.stat });
+      if (rowData) {
+        const row = document.createElement("li");
         row.classList.add("custom-pet__completed");
+        row.dataset.statIndex = String(index);
+        const text = document.createElement("span");
+        text.textContent = formatCustomPetTalent(rowData);
         const remove = document.createElement("button");
         remove.className = "custom-pet__remove";
         remove.type = "button";
         remove.dataset.removeIndex = String(index);
-        remove.setAttribute("aria-label", `Remove pet stat ${index + 1}`);
+        remove.setAttribute("aria-label", `Remove ${rowData.name}`);
         remove.textContent = "−";
-        row.append(remove);
+        row.append(text, remove);
         container.append(row);
         return;
       }
@@ -4665,15 +4948,20 @@
       const row = document.createElement("li");
       row.className = "custom-pet__row";
       row.dataset.statIndex = String(index);
-      const amount = document.createElement("input");
-      amount.type = "number";
-      amount.min = "0";
-      amount.step = "any";
-      amount.inputMode = "decimal";
-      amount.placeholder = "Amount";
-      amount.value = rowData.amount;
-      amount.setAttribute("aria-label", `Pet stat amount ${index + 1}`);
-      row.append(amount, createPetStatSelector(rowData.stat, index));
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "custom-pet__talent-search";
+      search.placeholder = "Search pet talents...";
+      search.autocomplete = "off";
+      search.setAttribute("aria-label", `Search pet talent ${index + 1}`);
+      search.setAttribute("aria-expanded", "false");
+      const results = document.createElement("div");
+      results.className = "gem-search-results";
+      results.hidden = true;
+      const status = document.createElement("span");
+      status.className = "gem-search-status";
+      status.setAttribute("role", "status");
+      row.append(search, results, status);
       container.append(row);
     };
 
@@ -4691,12 +4979,7 @@
       shape.src = `assets/symbols/gems/${gemSocketIcons[customPetGemSlot.socketType]}`;
       shape.alt = "";
       shape.setAttribute("aria-hidden", "true");
-      const gemIcon = document.createElement("img");
-      gemIcon.className = "custom-pet__star-gem-icon";
-      gemIcon.alt = "";
-      gemIcon.setAttribute("aria-hidden", "true");
-      gemIcon.hidden = true;
-      symbol.append(shape, gemIcon);
+      symbol.append(shape);
 
       const controls = document.createElement("div");
       controls.className = "gem-socket-row__controls";
@@ -4739,12 +5022,14 @@
       if (!summary) {
         return;
       }
-      summary.replaceChildren();
+      if (input.value === "custom" && hasIncompleteCustomPet()) {
+        summary.textContent = "Pet totals unavailable";
+        return;
+      }
       const totals = new Map();
       if (input.value === "custom") {
-        customPetStats.forEach((row) => {
-          const total = gearStatTotals[row.stat];
-          const amount = Number(row.amount);
+        selectedPetTalents().flatMap(getTalentStatEffects).forEach(({ stat, amount }) => {
+          const total = gearStatTotals[stat];
           if (total && Number.isFinite(amount) && amount > 0) {
             totals.set(total, (totals.get(total) || 0) + amount);
           }
@@ -4758,6 +5043,13 @@
           }
         });
       }
+      if (!totals.size) {
+        summary.textContent = input.value === "custom" ? "Enter your pet's stats" : "";
+        return;
+      }
+      const existing = new Map([...summary.querySelectorAll("[data-pet-summary-key]")]
+        .map((item) => [item.dataset.petSummaryKey, item]));
+      if (!existing.size) summary.replaceChildren();
       totals.forEach((amount, key) => {
         const statKey = typeof key === "string" && gearStatTotals[key] ? key : "";
         const totalKey = gearStatTotals[key] || (petTotalLabels[key] ? key : key === "Damage" ? "damage"
@@ -4769,17 +5061,29 @@
         const label = statKey
           ? getGearStatDetails(statKey).label
           : petTotalLabels[totalKey] || String(key);
-        const item = document.createElement("span");
-        item.setAttribute("role", "img");
+        let item = existing.get(key);
+        if (!item) {
+          item = document.createElement("span");
+          item.dataset.petSummaryKey = key;
+          item.setAttribute("role", "img");
+          const value = document.createElement("span");
+          item.append(value, createStatSymbols(iconFiles, "stat-symbol-group", label));
+          summary.append(item);
+        }
         item.setAttribute("aria-label", `+${amount}${percentStats.has(totalKey) ? "%" : ""} ${label}`);
-        const value = document.createElement("span");
-        value.textContent = `+${amount}${percentStats.has(totalKey) ? "%" : ""}`;
-        item.append(value, createStatSymbols(iconFiles, "stat-symbol-group", label));
-        summary.append(item);
+        item.firstElementChild.textContent = `+${amount}${percentStats.has(totalKey) ? "%" : ""}`;
+        existing.delete(key);
       });
-      if (input.value === "custom" && !summary.childElementCount) {
-        summary.textContent = "Enter your pet's stats";
-      }
+      existing.forEach((item) => item.remove());
+    };
+
+    const updatePetAttributeSteps = (input) => {
+      const value = input.value === "" ? NaN : Number(input.value);
+      const validNumber = Number.isInteger(value);
+      const controls = input.closest(".custom-pet__attribute-value");
+      controls.querySelector(".custom-pet__attribute-measure").textContent = input.value || "0";
+      controls.querySelector('[data-pet-attribute-step="-1"]').disabled = !validNumber || value <= Number(input.min);
+      controls.querySelector('[data-pet-attribute-step="1"]').disabled = !validNumber || value >= Number(input.max);
     };
 
     const renderPetStatCard = (picker) => {
@@ -4800,6 +5104,96 @@
       const stats = document.createElement("ul");
       stats.className = "item-stat-card__stats";
       if (selectedPet === "custom") {
+        const attributeDetails = document.createElement("details");
+        attributeDetails.className = "custom-pet__attribute-details";
+        attributeDetails.open = card.querySelector(".custom-pet__attribute-details")?.open || false;
+        const attributeSummary = document.createElement("summary");
+        attributeSummary.textContent = "Pet attributes";
+        const attributes = document.createElement("fieldset");
+        attributes.className = "custom-pet__attributes";
+        const legend = document.createElement("legend");
+        legend.className = "visually-hidden";
+        legend.textContent = "Pet attributes";
+        attributes.append(legend);
+        const boosts = getPetAttributeBoosts();
+        Object.entries(customPetAttributes).forEach(([name, value]) => {
+          const attribute = document.createElement("div");
+          attribute.className = "custom-pet__attribute";
+          const label = document.createElement("label");
+          label.textContent = name;
+          const input = document.createElement("input");
+          input.id = `custom-pet-${picker.closest(".gear-checkpoint").dataset.checkpoint}-${name}`;
+          label.htmlFor = input.id;
+          input.type = "number";
+          input.min = String(boosts[name]);
+          input.max = String(maxPetAttributes[name] + boosts[name]);
+          input.step = "1";
+          input.dataset.petAttribute = name;
+          input.value = value === "" ? "" : String(Number(value) + boosts[name]);
+          const invalid = value === "" || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > maxPetAttributes[name];
+          input.setAttribute("aria-invalid", String(invalid));
+          const valueBox = document.createElement("span");
+          valueBox.className = "custom-pet__attribute-value";
+          const decrease = document.createElement("button");
+          decrease.type = "button";
+          decrease.className = "custom-pet__attribute-step";
+          decrease.dataset.petAttributeStep = "-1";
+          decrease.setAttribute("aria-label", `Decrease ${name}`);
+          decrease.textContent = "−";
+          const number = document.createElement("span");
+          number.className = "custom-pet__attribute-number";
+          const inputBox = document.createElement("span");
+          inputBox.className = "custom-pet__attribute-input";
+          const measure = document.createElement("span");
+          measure.className = "custom-pet__attribute-measure";
+          measure.setAttribute("aria-hidden", "true");
+          const maximum = document.createElement("span");
+          maximum.className = "custom-pet__attribute-maximum";
+          maximum.classList.toggle("custom-pet__attribute-maximum--boosted", boosts[name] > 0);
+          maximum.setAttribute("aria-hidden", "true");
+          maximum.textContent = `/${input.max}`;
+          const increase = document.createElement("button");
+          increase.type = "button";
+          increase.className = "custom-pet__attribute-step";
+          increase.dataset.petAttributeStep = "1";
+          increase.setAttribute("aria-label", `Increase ${name}`);
+          increase.textContent = "+";
+          inputBox.append(measure, input);
+          number.append(inputBox, maximum);
+          valueBox.append(decrease, number, increase);
+          attribute.append(label, valueBox);
+          attributes.append(attribute);
+          updatePetAttributeSteps(input);
+        });
+        const hint = document.createElement("p");
+        hint.className = "gem-search-status";
+        hint.setAttribute("role", "status");
+        hint.textContent = getPetAttributeHint();
+        attributes.append(hint);
+        attributeDetails.append(attributeSummary, attributes);
+        const spellSection = document.createElement("div");
+        spellSection.className = "custom-pet__spells";
+        selectedPetTalents().forEach((talent) => {
+          talent.effects.filter((effect) => effect.kind === "ProvideSpellEffectInfo" && effect.spellId).forEach((effect) => {
+            const link = document.createElement("a");
+            link.href = `https://wizard404.com/spell/${effect.spellId}`;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            const image = document.createElement("img");
+            image.className = "item-stat-card__spell-image";
+            image.src = `https://wizard404.com/resolve-spell-card/${effect.spellId}?is_item_card=true`;
+            image.alt = `${talent.spellName || talent.name} item card`;
+            image.addEventListener("load", () => image.classList.add("is-loaded"));
+            image.addEventListener("error", () => { link.textContent = `${talent.spellName || talent.name} card unavailable`; });
+            link.append(image);
+            if (Number(effect.count) > 1) {
+              const count = document.createElement("span");
+              count.textContent = `×${effect.count}`;
+              link.append(count);
+            }
+            spellSection.append(link);
+          });
+        });
         customPetStats.forEach((rowData, index) => renderCustomPetRow(stats, rowData, index));
         stats.classList.add("custom-pet__stat-rows");
         renderCustomPetGemRow(stats);
@@ -4807,10 +5201,10 @@
         const addStat = document.createElement("button");
         addStat.className = "custom-pet__add-stat";
         addStat.type = "button";
-        addStat.textContent = "+ Add another stat";
+        addStat.textContent = "+ Add another talent";
         addStat.setAttribute("aria-label", "Add another custom pet stat");
         addStat.hidden = customPetStats.length >= 5;
-        card.replaceChildren(heading, wowFactor, stats, addStat);
+        card.replaceChildren(heading, spellSection, wowFactor, attributeDetails, stats, addStat);
       } else {
         (petStatProfiles[selectedPet] || []).forEach((rowData) => stats.append(createGearStatRow(rowData)));
         const sockets = document.createElement("section");
@@ -4841,14 +5235,21 @@
       }
     };
 
-    const renderPetSelection = () => {
+    const renderPetSelection = (preservePicker = null) => {
       petPickers.forEach((picker) => {
         picker.querySelectorAll('input[type="radio"]').forEach((choice) => {
           choice.checked = choice.value === selectedPet;
           choice.closest(".pet-option-card").classList.toggle("is-selected", choice.checked);
-          renderPetSummary(picker, choice);
+          if (picker !== preservePicker || choice.value === "custom") renderPetSummary(picker, choice);
         });
-        renderPetStatCard(picker);
+        if (picker === preservePicker && selectedPet === "custom") {
+          picker.querySelectorAll(".custom-pet__completed").forEach((row) => {
+            const talent = customPetStats[Number(row.dataset.statIndex)];
+            if (talent) row.querySelector("span").textContent = formatCustomPetTalent(talent);
+          });
+        } else {
+          renderPetStatCard(picker);
+        }
       });
     };
 
@@ -4888,10 +5289,16 @@
         }
 
         const suffix = percentStats.has(statName) && stat.dataset.percent !== "false" ? "%" : "";
-        if (!hasBaseValue && petValue === 0 && setBonusValue === 0 && gemValue === 0 && pinValue === 0
+        const incompletePet = selectedPet === "custom" && hasIncompleteCustomPet();
+        if (incompletePet) {
+          valueDisplay.textContent = "Unavailable";
+          valueDisplay.title = "Complete pet attributes or remove unresolved/unsupported pet effects to calculate totals.";
+        } else if (!hasBaseValue && petValue === 0 && setBonusValue === 0 && gemValue === 0 && pinValue === 0
           && gearSetBaseAdjustment === 0 && gearDifferential === 0) {
+          valueDisplay.removeAttribute("title");
           valueDisplay.textContent = `${percentStats.has(statName) && stat.dataset.percent !== "false" ? "—%" : "—"}${stat.dataset.note || ""}`;
         } else {
+          valueDisplay.removeAttribute("title");
           const formattedValue = statName === "health"
             ? adjustedValue.toLocaleString()
             : String(adjustedValue);
@@ -4946,21 +5353,18 @@
           return;
         }
 
-        const row = event.target.closest(".custom-pet__row");
-        if (row) {
-          const index = Number(row.dataset.statIndex);
-          if (event.target.matches(".custom-pet__stat-select")) {
-            customPetStats[index].stat = event.target.value;
-          } else if (event.target.matches('input[type="number"]')) {
-            customPetStats[index].amount = event.target.value;
-          }
-          const completed = Boolean(customPetStats[index].stat && Number(customPetStats[index].amount) > 0);
-          renderPetSelection();
+        if (event.target.matches("[data-pet-attribute]")) {
+          const name = event.target.dataset.petAttribute;
+          customPetAttributes[name] = event.target.value === ""
+            ? ""
+            : String(Number(event.target.value) - getPetAttributeBoosts()[name]);
+          const value = customPetAttributes[name];
+          event.target.setAttribute("aria-invalid", String(value === "" || !Number.isInteger(Number(value))
+            || Number(value) < 0 || Number(value) > maxPetAttributes[name]));
+          updatePetAttributeSteps(event.target);
+          picker.querySelector(".custom-pet__attributes .gem-search-status").textContent = getPetAttributeHint();
+          renderPetSelection(picker);
           updatePetTotals();
-          const nextInput = completed
-            ? picker.querySelector(".custom-pet__add-stat")
-            : picker.querySelector(`.custom-pet__row[data-stat-index="${index}"] input`);
-          nextInput?.focus();
           return;
         }
 
@@ -4980,16 +5384,57 @@
       });
 
       picker.addEventListener("input", (event) => {
+        if (event.target.matches(".custom-pet__talent-search")) {
+          const input = event.target;
+          const row = input.closest(".custom-pet__row");
+          const results = row.querySelector(".gem-search-results");
+          const status = row.querySelector(".gem-search-status");
+          const query = input.value.trim();
+          window.clearTimeout(input.searchTimer);
+          results.replaceChildren();
+          results.hidden = true;
+          input.setAttribute("aria-expanded", "false");
+          if (query.length < 2) {
+            status.textContent = query ? "Enter at least two characters." : "";
+            return;
+          }
+          status.textContent = "Searching talents...";
+          input.searchTimer = window.setTimeout(async () => {
+            try {
+              const matches = await fetchTalents(query);
+              if (!input.isConnected || input.value.trim() !== query) return;
+              const selectedIds = new Set(customPetStats.filter(Boolean).map((talent) => talent.id));
+              const shown = matches.filter((talent) => !selectedIds.has(talent.id)).slice(0, 30);
+              shown.forEach((talent) => {
+                const option = document.createElement("button");
+                option.type = "button";
+                option.className = "gem-search-result";
+                option.textContent = talent.name;
+                option.addEventListener("click", () => {
+                  customPetStats[Number(row.dataset.statIndex)] = talent;
+                  maximizeBoostedPetAttributes(talent);
+                  renderPetSelection();
+                  updatePetTotals();
+                });
+                results.append(option);
+              });
+              results.hidden = !shown.length;
+              input.setAttribute("aria-expanded", String(Boolean(shown.length)));
+              status.textContent = shown.length
+                ? `${shown.length} matching talents${matches.length > 30 ? "; refine your search for more" : ""}.`
+                : "No matching talents found.";
+            } catch (error) {
+              if (input.isConnected && input.value.trim() === query) status.textContent = `Talent search failed: ${error.message}`;
+            }
+          }, 300);
+          return;
+        }
         if (!event.target.matches('input[type="number"]')) {
           return;
         }
 
-        const row = event.target.closest(".custom-pet__row");
-        if (row) {
-          const index = Number(row.dataset.statIndex);
-          customPetStats[index].amount = event.target.value;
-          renderPetSummary(picker, picker.querySelector('input[type="radio"]:checked'));
-          updatePetTotals();
+        if (event.target.matches("[data-pet-attribute]")) {
+          updatePetAttributeSteps(event.target);
           return;
         }
 
@@ -5007,8 +5452,29 @@
       picker.addEventListener("input", updateGemFromControl);
       picker.addEventListener("click", updateGemFromControl);
       picker.addEventListener("keydown", updateGemFromControl);
+      picker.addEventListener("keydown", (event) => {
+        if (!event.target.matches(".custom-pet__talent-search")) return;
+        const results = event.target.closest(".custom-pet__row").querySelector(".gem-search-results");
+        if (event.key === "Escape") {
+          results.hidden = true;
+          event.target.setAttribute("aria-expanded", "false");
+        } else if (event.key === "Enter" && !results.hidden) {
+          const first = results.querySelector(".gem-search-result");
+          if (first) {
+            event.preventDefault();
+            first.click();
+          }
+        }
+      });
 
       picker.addEventListener("click", (event) => {
+        const stepButton = event.target.closest("[data-pet-attribute-step]");
+        if (stepButton) {
+          const input = stepButton.closest(".custom-pet__attribute-value").querySelector("[data-pet-attribute]");
+          input.value = String(Number(input.value) + Number(stepButton.dataset.petAttributeStep));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          return;
+        }
         const removeButton = event.target.closest("[data-remove-index]");
         if (removeButton) {
           if (removeButton.classList.contains("set-bonus__remove")) {
@@ -5017,7 +5483,7 @@
           } else {
             customPetStats.splice(Number(removeButton.dataset.removeIndex), 1);
             if (!customPetStats.length) {
-              customPetStats.push({ amount: "", stat: "" });
+              customPetStats.push(null);
             }
             renderPetSelection();
           }
@@ -5031,7 +5497,7 @@
             return;
           }
           const index = customPetStats.length;
-          customPetStats.push({ amount: "", stat: "" });
+          customPetStats.push(null);
           renderPetSelection();
           updatePetTotals();
           picker.querySelector(`.custom-pet__row[data-stat-index="${index}"] input`)?.focus();
