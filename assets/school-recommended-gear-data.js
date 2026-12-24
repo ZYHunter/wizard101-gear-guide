@@ -939,7 +939,7 @@ window.schoolRecommendedGearData = {
         "school": "Life",
         "level": 180,
         "slot": "robe",
-        "wikiUrl": "https://wizard404.com/gear?search=Sanguine%20Abomination%20Suit",
+        "wikiUrl": "https://wizard404.com/gear/1707661",
         "stats": {
           "LifeArmorPiercing": 7,
           "LifeDamage": 29,

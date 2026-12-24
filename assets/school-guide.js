@@ -466,7 +466,6 @@
     const itemSpellCache = new Map();
     const exactSpellItems = new WeakSet();
     const recipeMetadataCache = new Map();
-    let gearSpellCatalogPromise = null;
     const powerPipGemCache = new Map();
     const accuracyGemCache = new Map();
     const healthGemCache = new Map();
@@ -475,7 +474,6 @@
       ["4611686020176589928", { name: "Zasha EmberForge", url: "https://wizard404.com/npc/1479543" }],
       ["4611686019089393379", { name: "Zasha EmberForge", url: "https://wizard404.com/npc/1479543" }]
     ]);
-    let wizSpellSitemapPromise;
     let gearCatalogLoadPromise;
     let socketCatalogLoadPromise;
     const petPickerTemplate = document.querySelector("#pet-picker-template");
@@ -837,22 +835,78 @@
       SOCKETTYPE_PINSQUARESHIELD: "Shield",
       SOCKETTYPE_PINSQUAREPIP: "Pip"
     };
-    const spellImages = {
-      "Minor Fire Scorch": {
-        imageUrl: "https://www.wizspells.com/images/03/Wand-Fire-T4-Blade-005-item-card-background.png",
-        pageUrl: "https://www.wizspells.com/spell/3066/minor-fire-scorch/"
+    const localPresetSpells = {
+      balanceblade: {
+        name: "Balanceblade",
+        imageUrl: "assets/spells/balanceblade-13058.png",
+        pageUrl: "https://wizard404.com/spell/1538644858"
       },
-      "Shadow Trap": {
-        imageUrl: "https://www.wizspells.com/images/14/Shadow-Trap-Amulet-item-card-background.png",
-        pageUrl: "https://www.wizspells.com/spell/14146/shadow-trap/"
-      },
-      "Shadow Shield": {
-        imageUrl: "https://www.wizspells.com/images/15/Shadow-Shield-Amulet-item-card-background.png",
-        pageUrl: "https://www.wizspells.com/spell/15873/shadow-shield/"
-      },
-      "Galvanic Field": {
-        imageUrl: "https://www.wizspells.com/images/16/Galvanic-Field-Amulet-item-card-background.png",
-        pageUrl: "https://www.wizspells.com/spell/16522/galvanic-field/"
+      feint: {
+        name: "Feint",
+        imageUrl: "assets/spells/feint-7654.png",
+        pageUrl: "https://wizard404.com/spell/842771753"
+      }
+    };
+    const localPresetSpellCards = {
+      1338254: [localPresetSpells.feint, localPresetSpells.balanceblade],
+      1707659: [localPresetSpells.balanceblade],
+      1707661: [localPresetSpells.balanceblade],
+      1707663: [localPresetSpells.balanceblade]
+    };
+    const presetSpellImageCatalog = window.presetSpellImageCatalog;
+    if (!presetSpellImageCatalog?.items || !presetSpellImageCatalog?.images) {
+      console.error("Local preset spell image catalog is unavailable");
+    }
+    const normalizeGearSpellItemName = (value) => String(value || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/gi, " ")
+      .trim()
+      .toLocaleLowerCase();
+
+    const preparePresetSpellCards = (item, slot) => {
+      if (!item) return;
+      const presetId = (item.wikiUrl || "").match(/^https:\/\/wizard404\.com\/gear\/(\d+)\/?$/i)?.[1];
+      let cards = presetId && localPresetSpellCards[presetId];
+      let estimated = false;
+      const key = JSON.stringify([
+        normalizeGearSpellItemName(item.name), slot,
+        normalizeGearSpellItemName(item.school), Number(item.level) || 0
+      ]);
+      if (!cards && presetSpellImageCatalog?.items && presetSpellImageCatalog?.images
+        && Object.prototype.hasOwnProperty.call(presetSpellImageCatalog.items, key)) {
+        const entries = presetSpellImageCatalog.items[key];
+        if (Array.isArray(entries) && entries.every((entry) => (
+          entry && Number.isSafeInteger(entry.count) && entry.count > 0
+          && presetSpellImageCatalog.images[entry.id]?.name
+          && presetSpellImageCatalog.images[entry.id]?.imageUrl
+          && presetSpellImageCatalog.images[entry.id]?.pageUrl
+        ))) {
+          cards = entries.map((entry) => ({
+            ...presetSpellImageCatalog.images[entry.id],
+            count: entry.count
+          }));
+          estimated = cards.length > 0;
+        } else {
+          console.error(`Invalid local preset spell images for ${item.name}`);
+        }
+      }
+
+      item.presetSpellLocal = true;
+      item.spellLookupError = "";
+      item.spellLookupPending = false;
+      item.spellCardsEstimated = estimated;
+      item.presetSpellUnavailable = !cards && item.name?.toLocaleLowerCase() !== "any deck with";
+      if (cards) {
+        if (!cards.length && item.spellCount) {
+          item.presetSpellUnavailable = true;
+        } else {
+          item.spellCount = 0;
+        }
+        item.spellCards = cards;
+        item.spells = cards.map((spell) => spell.name);
+      } else {
+        item.spellCards = (item.spells || []).map((name) => ({ name }));
       }
     };
 
@@ -2601,88 +2655,7 @@
       return input;
     };
 
-    const gearSearchRequestByCard = new WeakMap();
-
-    const isCrownGearRecord = (item) => {
-      const crownFlags = [
-        item.isCrown,
-        item.is_crown,
-        item.crownShop,
-        item.crown_shop,
-        item.isCrownItem,
-        item.is_crown_item,
-        item.isPremium,
-        item.is_premium
-      ];
-      if (crownFlags.some((value) => value === true || String(value).toLowerCase() === "true")) {
-        return true;
-      }
-      const markers = [
-        item.adjectives,
-        item.tags,
-        item.categories,
-        item.source,
-        item.sources,
-        item.acquisition,
-        item.shop,
-        item.vendor
-      ];
-      return /\bcrown(?:s|item|shop|only|gear)?\b/i.test(JSON.stringify(markers));
-    };
-
-    const normalizeGearSearchItem = (item, slot) => {
-      const name = item.displayName || item.display_name || item.name;
-      if (typeof name !== "string" || /^test\b/i.test(name)) {
-        return null;
-      }
-      const itemSlot = item.sub_type || item.subType || item.slot || item.equipmentSlot;
-      if (itemSlot && String(itemSlot).toLowerCase() !== slot) {
-        return null;
-      }
-      const schoolValue = item.school || item.schoolName || item.school_name;
-      const schoolName = typeof schoolValue === "string"
-        ? schoolValue
-        : schoolValue?.name || schoolValue?.displayName || schoolValue?.display_name;
-      const school = ["All", "Balance", "Death", "Fire", "Ice", "Life", "Myth", "Storm"]
-        .find((candidate) => candidate.toLowerCase() === String(schoolName || "").toLowerCase()) || "All";
-      const levelValue = item.level
-        ?? item.levelRequirement
-        ?? item.level_requirement
-        ?? item.minLevel
-        ?? item.min_level
-        ?? item.requiredLevel;
-      const level = Number(levelValue);
-      const rawStats = item.stats || item.gear_search_stats || {};
-      const stats = Object.fromEntries(Object.entries(rawStats)
-        .map(([key, value]) => [String(key).replace(/^Canonical/, ""), Number(value)])
-        .filter(([, value]) => Number.isFinite(value)));
-      const rawSockets = item.sockets || item.socketTypes || item.socket_types;
-      const sockets = Array.isArray(rawSockets) ? rawSockets.filter((socket) => typeof socket === "string") : [];
-      const id = item.templateIdString || item.templateId || item.id;
-      let wikiUrl = id ? `https://wizard404.com/gear/${encodeURIComponent(id)}` : "";
-      if (item.href) {
-        try {
-          const resolvedUrl = new URL(item.href, "https://wizard404.com");
-          if (resolvedUrl.hostname === "wizard404.com" && resolvedUrl.pathname.startsWith("/gear/")) {
-            wikiUrl = resolvedUrl.href;
-          }
-        } catch (error) {
-          console.warn(`Unable to resolve gear URL for ${name}`, error);
-        }
-      }
-      return [
-        name,
-        slot,
-        school,
-        Number.isFinite(level) && level >= 0 ? level : 0,
-        stats,
-        sockets,
-        Boolean(item.noAuction ?? item.no_auction),
-        { wikiUrl, searchRecord: item, crownItem: Boolean(isCrownGearRecord(item)) }
-      ];
-    };
-
-    const renderGearSearchMatches = (card, matches, query, remote = false) => {
+    const renderGearSearchMatches = (card, matches, query) => {
       const panel = card.querySelector(".gear-item-search");
       const status = panel.querySelector(".gear-item-search__status");
       const results = panel.querySelector(".gear-item-search__results");
@@ -2719,15 +2692,13 @@
       panel.dataset.query = query;
     };
 
-    const updateGearSearchResults = async (card, query) => {
+    const updateGearSearchResults = (card, query) => {
       const panel = card.querySelector(".gear-item-search");
       if (!panel) {
         return;
       }
       const status = panel.querySelector(".gear-item-search__status");
       const normalizedQuery = query.trim().toLowerCase();
-      const requestId = (gearSearchRequestByCard.get(card) || 0) + 1;
-      gearSearchRequestByCard.set(card, requestId);
       panel._gearMatches = [];
       panel.querySelector(".gear-item-search__results").replaceChildren();
       if (!Array.isArray(window.gearCatalogData)) {
@@ -2768,119 +2739,6 @@
         })
         .sort(compareMatches);
       renderGearSearchMatches(card, localMatches, query);
-
-      await new Promise((resolve) => window.setTimeout(resolve, 250));
-      if (gearSearchRequestByCard.get(card) !== requestId || !card.contains(panel)) {
-        return;
-      }
-      try {
-        const endpoint = new URL("https://wizard404.com/api/search");
-        endpoint.searchParams.set("view", "items");
-        endpoint.searchParams.set("type", "gear");
-        endpoint.searchParams.set("sub_type", card.dataset.equipmentSlot);
-        endpoint.searchParams.set("q", query.trim());
-        endpoint.searchParams.set("per_page", "480");
-        const response = await fetchWithTimeout(endpoint, {
-          headers: { Accept: "application/json" },
-          credentials: "omit"
-        });
-        if (!response.ok) {
-          throw new Error(`Wizard404 gear search returned HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        const items = Array.isArray(payload.data?.items)
-          ? payload.data.items
-          : payload.results?.gear;
-        if (!Array.isArray(items)) {
-          throw new Error("Wizard404 returned an unexpected gear search response");
-        }
-        const pageCount = Number(payload.data?.pagination?.total_pages ?? 1);
-        if (!Number.isInteger(pageCount) || pageCount < 0 || (pageCount === 0 && items.length)) {
-          throw new Error("Wizard404 returned an invalid gear result page count");
-        }
-        if (pageCount > 20) {
-          throw new Error("Too many online results; refine your search");
-        }
-        for (let page = 2; page <= pageCount; page += 1) {
-          if (gearSearchRequestByCard.get(card) !== requestId || !card.contains(panel)) {
-            return;
-          }
-          const pageEndpoint = new URL(endpoint);
-          pageEndpoint.searchParams.set("page", String(page));
-          const pageResponse = await fetchWithTimeout(pageEndpoint, {
-            headers: { Accept: "application/json" },
-            credentials: "omit"
-          });
-          if (!pageResponse.ok) {
-            throw new Error(`Wizard404 gear search page ${page} returned HTTP ${pageResponse.status}`);
-          }
-          const pagePayload = await pageResponse.json();
-          if (!Array.isArray(pagePayload.data?.items)) {
-            throw new Error(`Wizard404 returned an invalid gear search page ${page}`);
-          }
-          items.push(...pagePayload.data.items);
-        }
-        const onlineMatches = items
-          .map((item) => normalizeGearSearchItem(item, card.dataset.equipmentSlot))
-          .filter(Boolean)
-          .filter((record) => catalogMatchesSchool(record));
-        const uniqueMatches = new Map();
-        const localMatchesByKey = new Map();
-        localMatches.forEach((record) => {
-          const baseKey = getGearCatalogEntryKey(record);
-          if (!localMatchesByKey.has(baseKey)) {
-            localMatchesByKey.set(baseKey, []);
-          }
-          localMatchesByKey.get(baseKey).push(record);
-          const key = `${baseKey}|${String(record[7]?.variantLabel || "").toLowerCase()}`;
-          uniqueMatches.set(key, record);
-        });
-        onlineMatches.forEach((record) => {
-          const baseKey = getGearCatalogEntryKey(record);
-          const localCandidates = localMatchesByKey.get(baseKey);
-          if (localCandidates) {
-            const exactRecord = localCandidates.find((candidate) =>
-              hasSameGearCatalogData(candidate, record)
-            );
-            const matchingRecord = exactRecord || localCandidates[0];
-            const onlineMetadata = { ...record[7] };
-            delete onlineMetadata.wikiUrl;
-            delete onlineMetadata.searchRecord;
-            const localMetadata = matchingRecord[7] || {};
-            matchingRecord[7] = {
-              ...onlineMetadata,
-              ...localMetadata,
-              crownItem: Boolean(localMetadata.crownItem || onlineMetadata.crownItem),
-              variantLabel: localMetadata.variantLabel || onlineMetadata.variantLabel
-            };
-            return;
-          }
-          const key = `${baseKey}|${String(record[7]?.variantLabel || "").toLowerCase()}`;
-          const existing = uniqueMatches.get(key);
-          if (!existing) {
-            uniqueMatches.set(key, record);
-          } else {
-            uniqueMatches.set(key, [
-              ...existing.slice(0, 6),
-              Boolean(existing[6] || record[6]),
-              { ...record[7], ...existing[7], crownItem: Boolean(existing[7]?.crownItem || record[7]?.crownItem) }
-            ]);
-          }
-        });
-        if (gearSearchRequestByCard.get(card) === requestId && card.contains(panel)) {
-          const matches = [...uniqueMatches.values()].sort(compareMatches);
-          renderGearSearchMatches(card, matches, query, true);
-        }
-      } catch (error) {
-        if (gearSearchRequestByCard.get(card) === requestId && card.contains(panel)) {
-          renderGearSearchMatches(card, localMatches, query);
-          const localMatchSummary = localMatches.length > 100
-            ? `Showing the first 100 of ${localMatches.length} local matches; refine your search.`
-            : `Showing ${localMatches.length} local match${localMatches.length === 1 ? "" : "es"}.`;
-          status.textContent = `Online search failed: ${error.message}. ${localMatchSummary}`;
-        }
-        console.error("Unable to search Wizard404 gear", error);
-      }
     };
 
     const catalogMatchesSchool = (record) => {
@@ -3068,7 +2926,7 @@
         const spellList = document.createElement("ul");
         const spellEntries = Array.isArray(item.spellCards) && item.spellCards.length
           ? item.spellCards
-          : item.spells.map((name) => ({ name, ...spellImages[name] }));
+          : item.spells.map((name) => ({ name }));
         spellEntries.forEach((spellImage) => {
           const spellName = spellImage.name;
           const spell = document.createElement("li");
@@ -3082,9 +2940,9 @@
             link.setAttribute("aria-label", `View ${spellName} item card on ${imageHost} (opens in a new tab)`);
             const image = document.createElement("img");
             image.className = "item-stat-card__spell-image";
-            image.src = spellImage.imageUrl;
+            image.classList.toggle("item-stat-card__spell-image--local", Boolean(item.presetSpellLocal));
             image.alt = `${spellName} item card`;
-            image.loading = "lazy";
+            image.loading = item.presetSpellLocal && !card.closest("[hidden]") ? "eager" : "lazy";
             image.decoding = "async";
             image.addEventListener("load", () => image.classList.add("is-loaded"));
             image.addEventListener("error", () => {
@@ -3098,6 +2956,8 @@
               link.replaceChildren(fallback);
               console.error(`Unable to load spell card image for ${spellName}`);
             });
+            image.src = spellImage.imageUrl;
+            if (image.complete && image.naturalWidth) image.classList.add("is-loaded");
             link.append(image);
             spell.append(link);
           } else {
@@ -3115,6 +2975,18 @@
           spellList.append(spell);
         });
         spells.append(heading, spellList);
+        if (item.spellCardsEstimated) {
+          const status = document.createElement("p");
+          status.className = "item-stat-card__spell-status";
+          status.textContent = "Matched from extracted data; card variants may differ.";
+          spells.append(status);
+        }
+        if (item.presetSpellUnavailable) {
+          const status = document.createElement("p");
+          status.className = "item-stat-card__spell-status";
+          status.textContent = "Preset spell data is unavailable.";
+          spells.append(status);
+        }
         if (item.spellLookupError) {
           const status = document.createElement("p");
           status.className = "item-stat-card__spell-status";
@@ -3122,7 +2994,7 @@
           spells.append(status);
         }
         panel.append(spells);
-      } else if (item.spellCount || item.spellLookupError || item.spellLookupPending) {
+      } else if (item.spellCount || item.spellLookupError || item.spellLookupPending || item.presetSpellUnavailable) {
         const spells = document.createElement("section");
         spells.className = "item-stat-card__spells";
         const heading = document.createElement("h4");
@@ -3145,6 +3017,12 @@
           const status = document.createElement("p");
           status.className = "item-stat-card__spell-status";
           status.textContent = "Looking up spell cards...";
+          spells.append(status);
+        }
+        if (item.presetSpellUnavailable) {
+          const status = document.createElement("p");
+          status.className = "item-stat-card__spell-status";
+          status.textContent = "Preset spell data is unavailable.";
           spells.append(status);
         }
         panel.append(spells);
@@ -3262,6 +3140,7 @@
         const item = getSelectedGear(card);
         originalGearByCard.set(card, item);
         selectedGearByCard.set(card, item);
+        preparePresetSpellCards(item, card.dataset.equipmentSlot);
         const emptyLabel = card.querySelector("p")?.innerText || "No item selected";
         originalEmptyLabelByCard.set(card, emptyLabel);
         renderGearCard(card, item, emptyLabel);
@@ -3470,101 +3349,6 @@
       return request;
     };
 
-    const normalizeSpellName = (value) => String(value || "")
-      .replace(/Wizard101 Spell Image$/i, "")
-      .replace(/-item-card-background(?:\.[a-z0-9]+)?$/i, "")
-      .replace(/\s+(?:amulet|wand|athame|ring|deck|robe|hat|boots?|shoe)(?:\s+\d+)?$/i, "")
-      .replace(/[_-]+/g, " ")
-      .replace(/[^a-z0-9]+/gi, " ")
-      .trim()
-      .toLocaleLowerCase();
-
-    const normalizeGearSpellItemName = (value) => String(value || "")
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/gi, " ")
-      .trim()
-      .toLocaleLowerCase();
-
-    const loadGearSpellCatalog = () => {
-      if (gearSpellCatalogPromise) {
-        return gearSpellCatalogPromise;
-      }
-      gearSpellCatalogPromise = fetchWithTimeout("assets/gear-spell-catalog.json", { credentials: "omit" })
-        .then((response) => {
-          if (!response.ok) {
-            throw new Error(`Local gear spell catalog returned HTTP ${response.status}`);
-          }
-          return response.json();
-        })
-        .then((catalog) => {
-          if (catalog?.schemaVersion !== 1 || !Array.isArray(catalog.items)) {
-            throw new Error("Local gear spell catalog has an unsupported format");
-          }
-          const byNameAndSlot = new Map();
-          catalog.items.forEach((record) => {
-            if (!record?.name || !record.slot
-              || !(Array.isArray(record.spells) && record.spells.length)
-                && !(Array.isArray(record.spellCandidates) && record.spellCandidates.length)) {
-              return;
-            }
-            const key = `${normalizeGearSpellItemName(record.name)}|${record.slot}`;
-            if (!byNameAndSlot.has(key)) {
-              byNameAndSlot.set(key, []);
-            }
-            byNameAndSlot.get(key).push(record);
-          });
-          return byNameAndSlot;
-        })
-        .catch((error) => {
-          gearSpellCatalogPromise = null;
-          throw error;
-        });
-      return gearSpellCatalogPromise;
-    };
-
-    const getLocalGearSpellMetadata = async (item, slot) => {
-      if (!item?.name || !slot) {
-        return { spells: [], candidates: [] };
-      }
-      const catalog = await loadGearSpellCatalog();
-      const key = `${normalizeGearSpellItemName(item.name)}|${slot}`;
-      const candidates = catalog.get(key) || [];
-      if (!candidates.length) {
-        return { spells: [], candidates: [] };
-      }
-
-      const school = normalizeGearSpellItemName(item.school);
-      const level = Number(item.level);
-      const matchingRecords = (records) => {
-        const bySpellList = new Map();
-        records.forEach((record) => {
-          const spellKey = JSON.stringify([record.spells || [], record.spellCandidates || []]);
-          if (!bySpellList.has(spellKey)) {
-            bySpellList.set(spellKey, {
-              spells: record.spells || [],
-              candidates: record.spellCandidates || []
-            });
-          }
-        });
-        return bySpellList.size === 1 ? [...bySpellList.values()][0] : null;
-      };
-      const schoolMatches = school
-        ? candidates.filter((record) => normalizeGearSpellItemName(record.school) === school)
-        : candidates;
-      const levelMatches = Number.isFinite(level) && level > 0
-        ? candidates.filter((record) => Number(record.level) === level)
-        : candidates;
-      const exactMatches = school
-        ? levelMatches.filter((record) => normalizeGearSpellItemName(record.school) === school)
-        : levelMatches;
-      return matchingRecords(exactMatches)
-        || matchingRecords(schoolMatches)
-        || matchingRecords(levelMatches)
-        || matchingRecords(candidates)
-        || { spells: [], candidates: [] };
-    };
-
     const WIZSPELLS_PROXY_URL = "https://wizard101-data-proxy.zytuber2273.workers.dev";
 
     const fetchSiteData = (input, options = {}) => {
@@ -3587,133 +3371,7 @@
       }
     };
 
-    const getWizSpellImageIndex = () => {
-      if (wizSpellSitemapPromise) {
-        return wizSpellSitemapPromise;
-      }
-      wizSpellSitemapPromise = (async () => {
-        const indexUrl = "https://www.wizspells.com/image-sitemap-v2-index.xml";
-        const indexResponse = await fetchWithTimeout(indexUrl, { credentials: "omit" });
-        if (!indexResponse.ok) {
-          throw new Error(`WizSpells sitemap index returned HTTP ${indexResponse.status}`);
-        }
-        const parser = new DOMParser();
-        const indexDocument = parser.parseFromString(await indexResponse.text(), "application/xml");
-        if (indexDocument.querySelector("parsererror")) {
-          throw new Error("WizSpells returned an invalid sitemap index");
-        }
-        const shardUrls = [...indexDocument.getElementsByTagNameNS("*", "sitemap")]
-          .map((sitemap) => [...sitemap.children].find((child) => child.localName === "loc")?.textContent.trim())
-          .filter(Boolean)
-          .map((url) => new URL(url, indexUrl))
-          .filter((url) => url.hostname === "www.wizspells.com");
-        if (!shardUrls.length) {
-          throw new Error("WizSpells sitemap index did not contain any image shards");
-        }
-
-        const shardResults = await Promise.allSettled(shardUrls.map(async (url) => {
-          const response = await fetchWithTimeout(url, { credentials: "omit" });
-          if (!response.ok) {
-            throw new Error(`WizSpells image sitemap returned HTTP ${response.status}`);
-          }
-          const document = parser.parseFromString(await response.text(), "application/xml");
-          if (document.querySelector("parsererror")) {
-            throw new Error(`WizSpells returned an invalid image sitemap at ${url.href}`);
-          }
-          return [...document.getElementsByTagNameNS("*", "url")].flatMap((entry) => {
-            const pageUrl = [...entry.children].find((child) => child.localName === "loc")?.textContent.trim();
-            return [...entry.getElementsByTagNameNS("*", "image")].flatMap((image) => {
-              const imageUrl = [...image.children].find((child) => child.localName === "loc")?.textContent.trim();
-              if (!imageUrl || !/-item-card-background\.(?:png|webp)$/i.test(imageUrl)) {
-                return [];
-              }
-              const safeImageUrl = new URL(imageUrl, url.href);
-              const safePageUrl = pageUrl ? new URL(pageUrl, url.href) : null;
-              if (safeImageUrl.hostname !== "www.wizspells.com"
-                || (safePageUrl && safePageUrl.hostname !== "www.wizspells.com")) {
-                return [];
-              }
-              const imageTitle = [...image.children].find((child) => child.localName === "title")?.textContent.trim();
-              const imageCaption = [...image.children].find((child) => child.localName === "caption")?.textContent.trim();
-              const name = normalizeSpellName(imageTitle || imageCaption || imageUrl.split("/").pop());
-              if (!name) {
-                return [];
-              }
-              return [{ name, imageUrl: safeImageUrl.href, pageUrl: safePageUrl?.href || "" }];
-            });
-          });
-        }));
-        const entries = [];
-        const failures = shardResults.filter((result) => result.status === "rejected");
-        shardResults.forEach((result) => {
-          if (result.status === "fulfilled") {
-            entries.push(...result.value);
-          }
-        });
-        if (failures.length) {
-          console.error(`${failures.length} WizSpells image sitemap shard(s) could not be loaded`);
-        }
-        if (!entries.length) {
-          throw new Error("No WizSpells item-card images could be loaded");
-        }
-        return new Map(entries.map((entry) => [entry.name, entry]));
-      })();
-      wizSpellSitemapPromise.catch(() => {
-        wizSpellSitemapPromise = null;
-      });
-      return wizSpellSitemapPromise;
-    };
-
-    const resolveSpellCards = async (spellNames, references, itemName, candidateNames = []) => {
-      const requestedSpellNames = [...new Set(spellNames.filter(Boolean))];
-      const uniqueCandidates = [...new Set(candidateNames.filter(Boolean))];
-      if (!requestedSpellNames.length && !uniqueCandidates.length) {
-        return { spellError: "", spellCards: [] };
-      }
-      let imageIndex = new Map();
-      let spellError = "";
-      if (uniqueCandidates.length
-        || requestedSpellNames.some((name) => !spellImages[name])) {
-        try {
-          imageIndex = await getWizSpellImageIndex();
-        } catch (error) {
-          spellError = error.message;
-          console.error(`Unable to resolve WizSpells artwork for ${itemName}`, error);
-        }
-      }
-      const uniqueSpellNames = [...new Set([
-        ...requestedSpellNames,
-        ...uniqueCandidates.filter((name) => (
-          spellImages[name] || imageIndex.has(normalizeSpellName(name))
-        ))
-      ])];
-      const referenceByName = new Map(
-        references.map((spell) => [normalizeSpellName(spell.name), spell])
-      );
-      return {
-        spellError,
-        spellCards: uniqueSpellNames.map((name) => {
-          const reference = referenceByName.get(normalizeSpellName(name));
-          const wizSpellImage = spellImages[name] || imageIndex.get(normalizeSpellName(name));
-          return {
-            name,
-            imageUrl: wizSpellImage?.imageUrl || reference?.fallbackImageUrl || "",
-            pageUrl: wizSpellImage?.pageUrl || reference?.pageUrl || "",
-            fallbackImageUrl: reference?.fallbackImageUrl || ""
-          };
-        })
-      };
-    };
-
-    const loadGearMetadata = async (item, slot) => {
-      let localSpellMetadata = { spells: [], candidates: [] };
-      if (!(Array.isArray(item.spells) && item.spells.length)) {
-        try {
-          localSpellMetadata = await getLocalGearSpellMetadata(item, slot);
-        } catch (error) {
-          console.error(`Unable to load local spell data for ${item.name}`, error);
-        }
-      }
+    const loadGearSources = async (item, slot) => {
       let wikiUrl = "";
       try {
         wikiUrl = await findGearWikiUrl(item, slot);
@@ -3723,11 +3381,7 @@
       }
       item.wikiUrl = wikiUrl;
       if (!/^https:\/\/wizard404\.com\/gear\/\d+\/?$/i.test(wikiUrl)) {
-        const spellMetadata = await resolveSpellCards([
-          ...(Array.isArray(item.spells) ? item.spells : []),
-          ...localSpellMetadata.spells
-        ], [], item.name, localSpellMetadata.candidates);
-        return { wikiUrl, sources: [], ...spellMetadata };
+        return { wikiUrl, sources: [] };
       }
       if (gearMetadataCache.has(wikiUrl)) {
         return gearMetadataCache.get(wikiUrl);
@@ -3840,62 +3494,11 @@
             });
           }
         }
-        const spellLinks = [...document.querySelectorAll("#item-cards-dynamic-content a.spell-card-item-container")];
-        const spellCards = [];
-        for (const link of spellLinks) {
-          const spellId = link.getAttribute("href")?.match(/\/spell\/(\d+)/)?.[1];
-          if (!spellId) {
-            continue;
-          }
-          const spellUrl = `https://wizard404.com/spell/${spellId}`;
-          let spellName = link.textContent.trim();
-          try {
-            const spellResponse = await fetchWithTimeout(spellUrl, { credentials: "omit" });
-            if (!spellResponse.ok) {
-              throw new Error(`Wizard404 spell page returned HTTP ${spellResponse.status}`);
-            }
-            const spellDocument = new DOMParser().parseFromString(await spellResponse.text(), "text/html");
-            spellName = spellDocument.querySelector("h1")?.textContent.trim() || spellName;
-          } catch (error) {
-            console.error(`Unable to resolve spell name from ${spellUrl}`, error);
-          }
-          if (!spellName) {
-            continue;
-          }
-          spellCards.push({
-            name: spellName,
-            pageUrl: spellUrl,
-            fallbackImageUrl: `https://wizard404.com/resolve-spell-card/${spellId}?is_item_card=true`
-          });
-        }
-
-        const useLocalSpellMetadata = spellCards.length === 0;
-        const spellNames = [...new Set([
-          ...(Array.isArray(item.spells) ? item.spells : []),
-          ...(useLocalSpellMetadata ? localSpellMetadata.spells : []),
-          ...spellCards.map((spell) => spell.name)
-        ])];
-        const spellMetadata = await resolveSpellCards(
-          spellNames,
-          spellCards,
-          item.name,
-          useLocalSpellMetadata ? localSpellMetadata.candidates : []
-        );
-        return { wikiUrl, sources: expandedSources, ...spellMetadata };
+        return { wikiUrl, sources: expandedSources };
       })();
-      const resilientRequest = request.catch(async (error) => {
+      const resilientRequest = request.catch((error) => {
         gearMetadataCache.delete(wikiUrl);
-        if (!localSpellMetadata.spells.length
-          && !localSpellMetadata.candidates.length
-          && !(Array.isArray(item.spells) && item.spells.length)) {
-          throw error;
-        }
-        console.error(`Unable to load Wizard404 details for ${item.name}; using local spell data`, error);
-        const spellMetadata = await resolveSpellCards([
-          ...(Array.isArray(item.spells) ? item.spells : []),
-          ...localSpellMetadata.spells
-        ], [], item.name, localSpellMetadata.candidates);
-        return { wikiUrl, sources: [], ...spellMetadata };
+        throw error;
       });
       gearMetadataCache.set(wikiUrl, resilientRequest);
       resilientRequest.catch(() => gearMetadataCache.delete(wikiUrl));
@@ -3909,14 +3512,18 @@
         ? item.wikiUrl : "";
       item.wikiUrl = knownWikiUrl || getGearSearchUrl(item);
       updateGearSlotSymbol(card);
+      if (!lookupExactSpells) {
+        card.querySelectorAll(".item-stat-card__spell-image--local").forEach((image) => {
+          image.loading = "eager";
+        });
+        return;
+      }
       const wikiRequest = knownWikiUrl
         ? Promise.resolve(knownWikiUrl)
-        : lookupExactSpells
-          ? resolveCatalogItem(item, card.dataset.equipmentSlot).then((resolved) => {
-            if (!resolved) throw new Error("No unique Wizard404 item was found");
-            return `https://wizard404.com/gear/${resolved.id}`;
-          })
-          : findGearWikiUrl(item, card.dataset.equipmentSlot);
+        : resolveCatalogItem(item, card.dataset.equipmentSlot).then((resolved) => {
+          if (!resolved) throw new Error("No unique Wizard404 item was found");
+          return `https://wizard404.com/gear/${resolved.id}`;
+        });
       wikiRequest.then((wikiUrl) => {
         if (getSelectedGear(card) !== item) {
           return;
@@ -3929,51 +3536,34 @@
       }).catch((error) => {
         console.error(`Unable to load Wizard404 item data for ${item.name}`, error);
       });
-      if (lookupExactSpells) {
-        item.spells = [];
-        item.spellCards = [];
-        item.spellLookupError = "";
-        item.spellLookupPending = true;
-        renderGearCard(card, item);
-        wikiRequest.then(async (wikiUrl) => {
-          const match = wikiUrl.match(/^https:\/\/wizard404\.com\/gear\/(\d+)\/?$/i);
-          const id = match ? Number(match[1]) : 0;
-          if (!Number.isSafeInteger(id) || id <= 0) {
-            throw new Error("No unique Wizard404 item was found");
-          }
-          return getExactItemSpells(id);
-        }).then((spells) => {
-          if (getSelectedGear(card) !== item) return;
-          item.spellCards = spells;
-          item.spells = spells.map((spell) => spell.name);
-          item.spellCount = 0;
-          item.spellLookupPending = false;
-          renderGearCard(card, item);
-        }).catch((error) => {
-          console.error(`Unable to load exact spell cards for ${item.name}`, error);
-          if (getSelectedGear(card) !== item) return;
-          item.spellLookupPending = false;
-          item.spellLookupError = error.message;
-          renderGearCard(card, item);
-        });
-        return;
-      }
-      loadGearMetadata(item, card.dataset.equipmentSlot).then((metadata) => {
-        if (getSelectedGear(card) !== item || exactSpellItems.has(item)) {
-          return;
+      item.spells = [];
+      item.spellCards = [];
+      item.presetSpellLocal = false;
+      item.presetSpellUnavailable = false;
+      item.spellCardsEstimated = false;
+      item.spellLookupError = "";
+      item.spellLookupPending = true;
+      renderGearCard(card, item);
+      wikiRequest.then(async (wikiUrl) => {
+        const match = wikiUrl.match(/^https:\/\/wizard404\.com\/gear\/(\d+)\/?$/i);
+        const id = match ? Number(match[1]) : 0;
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          throw new Error("No unique Wizard404 item was found");
         }
-        item.wikiUrl = metadata.wikiUrl;
-        if (metadata.spellCards.length) {
-          item.spellCards = metadata.spellCards;
-          item.spells = metadata.spellCards.map((spell) => spell.name);
-        }
-        item.spellLookupError = metadata.spellError || "";
+        return getExactItemSpells(id);
+      }).then((spells) => {
+        if (getSelectedGear(card) !== item) return;
+        item.spellCards = spells;
+        item.spells = spells.map((spell) => spell.name);
+        item.spellCount = 0;
+        item.spellLookupPending = false;
         renderGearCard(card, item);
-        updateGearSlotSymbol(card);
-        renderPinPanel(card.closest(".gear-checkpoint"));
-        updatePetTotals();
       }).catch((error) => {
-        console.error(`Unable to load Wizard404 details for ${item.name}`, error);
+        console.error(`Unable to load exact spell cards for ${item.name}`, error);
+        if (getSelectedGear(card) !== item) return;
+        item.spellLookupPending = false;
+        item.spellLookupError = error.message;
+        renderGearCard(card, item);
       });
     };
 
@@ -4039,7 +3629,7 @@
         console.error("Unable to load shared drop catalog; checking existing sources", error);
         results = await Promise.all(equipped.map(async ({ card, item, slot }) => {
           try {
-            return { card, item, slot, metadata: await loadGearMetadata(item, slot) };
+            return { card, item, slot, metadata: await loadGearSources(item, slot) };
           } catch (metadataError) {
             console.error(`Unable to load drop sources for ${item.name}`, metadataError);
             return { card, item, slot, error: metadataError };
@@ -4211,13 +3801,14 @@
       card.querySelector(".gear-alt")?._renderAlternatives();
     };
 
-    const equipGearItem = (card, selectedItem) => {
+    const equipGearItem = (card, selectedItem, useExactLookup = true) => {
       selectedGearByCard.set(card, selectedItem);
       searchPreviousGearByCard.delete(card);
+      if (!useExactLookup) preparePresetSpellCards(selectedItem, card.dataset.equipmentSlot);
       renderGearCard(card, selectedItem);
       updateGearSlotSymbol(card);
       const checkpoint = card.closest(".gear-checkpoint");
-      hydrateGearCard(card, selectedItem, true);
+      hydrateGearCard(card, selectedItem, useExactLookup);
       renderGemPanel(checkpoint);
       renderPinPanel(checkpoint);
       updatePetTotals();
@@ -4269,7 +3860,7 @@
             throw new Error("Level 190 Sinek robe is unavailable");
           }
           robeBaselineByCard.set(card, item);
-          equipGearItem(card, item);
+          equipGearItem(card, item, false);
           card.parentElement.querySelector("[data-robe-swap]").focus();
           return;
         }
@@ -4382,11 +3973,9 @@
         items: [[{
           ...harmonyVial,
           level: 25,
+          wikiUrl: "https://wizard404.com/gear/1338254",
           spells: ["Feint", "Balanceblade"],
-          spellCards: [
-            { name: "Feint", imageUrl: "https://wizard404.com/resolve-spell-card/842771753?is_item_card=true", pageUrl: "https://wizard404.com/spell/842771753" },
-            { name: "Balanceblade", imageUrl: "https://wizard404.com/resolve-spell-card/1538644858?is_item_card=true", pageUrl: "https://wizard404.com/spell/1538644858" }
-          ]
+          spellCards: localPresetSpellCards[1338254]
         }, "amulet"]],
         groups: [{
           title: "Dropped By",
@@ -4473,6 +4062,9 @@
       extra.popup.classList.remove("checkpoint-extra--closing");
       extra.popup.inert = false;
       extra.popup.hidden = false;
+      extra.popup.querySelectorAll(".item-stat-card__spell-image--local").forEach((image) => {
+        image.loading = "eager";
+      });
       checkpointPicker.classList.add("checkpoint-picker--extra-open");
       extra.marker.setAttribute("aria-expanded", "true");
       positionExtra();
@@ -4510,6 +4102,7 @@
         const card = document.createElement("article");
         card.className = "gear-card";
         card.dataset.equipmentSlot = slot;
+        preparePresetSpellCards(item, slot);
         renderGearCard(card, item);
         delete card.dataset.equipmentSlot;
         card.querySelector(".gear-vote")?.remove();

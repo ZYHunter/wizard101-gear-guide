@@ -2463,6 +2463,11 @@ body[data-school] .pet-picker button {
   opacity: 1;
 }
 
+.gear-card .item-stat-card__spells .item-stat-card__spell-image--local.is-loaded {
+  animation: none;
+  transition: none;
+}
+
 .gear-card:hover .item-stat-card__spells .item-stat-card__spell-image {
   filter: none;
   transform: none;
